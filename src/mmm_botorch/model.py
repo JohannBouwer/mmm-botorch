@@ -1,3 +1,4 @@
+import time
 from dataclasses import dataclass
 
 import arviz as az
@@ -70,6 +71,7 @@ def fit_mmm(
         ),
         model_config=PRIORS[settings.priors],
     )
+    started = time.perf_counter()
     idata = mmm.fit(
         data.drop(columns="sales"),
         data["sales"],
@@ -81,6 +83,7 @@ def fit_mmm(
         random_seed=seed,
         progressbar=False,
     )
+    seconds = time.perf_counter() - started
     names = [rv.name for rv in mmm.model.free_RVs]
     posterior = idata["posterior"].to_dataset()[names].load()
     rhat = az.rhat(posterior)
@@ -92,6 +95,7 @@ def fit_mmm(
         "divergences": divergences,
         "max_rhat": max_rhat,
         "bad_fit": not healthy,
+        "fit_seconds": seconds,
     }
     return Fit(mmm, posterior, diagnostics)
 
