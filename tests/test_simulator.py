@@ -44,11 +44,12 @@ def test_reveals_only_total_sales():
 
 
 def test_scenarios_have_their_intended_history():
-    stagnant = make_market("stagnant", seed=0)
-    spend = stagnant.history[stagnant.channels]
-    assert (spend.std() / spend.mean()).max() < 0.05
-    assert spend.corr().to_numpy().min() > 0.7
-
-    hidden = make_market("hidden_channel", seed=0)
-    spend = hidden.history[hidden.channels]
-    assert spend.iloc[:, -1].sum() / spend.to_numpy().sum() < 0.05
+    for scenario in SCENARIOS:
+        market = make_market(scenario, seed=0, history_weeks=5_000)
+        spend = market.history[market.channels]
+        np.testing.assert_allclose(spend.std() / spend.mean(), 0.15, atol=0.01)
+        corr = spend.corr().to_numpy()[np.triu_indices(4, 1)]
+        np.testing.assert_allclose(corr, 0.6, atol=0.04)
+        share = spend.iloc[:, -1].sum() / spend.to_numpy().sum()
+        expected = 0.03 if scenario == "hidden_channel" else 0.25
+        assert share == pytest.approx(expected, abs=0.005)

@@ -8,6 +8,7 @@ dependencies = [
     "botorch>=0.18.1",
     "matplotlib",
     "numpy",
+    "nutpie>=0.16.11",
     "pandas",
     "pymc>=6.5.1",
     "pymc-marketing>=1.6.1",

@@ -6,6 +6,7 @@ from pymc_marketing.pytensor_utils import extract_response_distribution
 from pytensor.graph.replace import graph_replace
 from pytensor.xtensor import as_xtensor
 
+from mmm_botorch.bridge import ResponseBridge
 from mmm_botorch.simulator import L_MAX, Truth
 
 BUDGETS = np.array([[60_000.0, 40_000.0], [97_000.0, 3_000.0], [0.0, 100_000.0]])
@@ -61,3 +62,13 @@ def test_batch_shape_and_dtype(bridge):
     torch.testing.assert_close(out[1, 2], bridge(X[1, 2]))
     with pytest.raises(TypeError):
         bridge(X.float())
+
+
+def test_update_matches_a_fresh_bridge(built_mmm, posterior, market, bridge):
+    past = market.past_spend[:, ::-1] * 1.5
+    updated = ResponseBridge(built_mmm, posterior, market.past_spend, WEEKS)
+    updated.update(posterior * 0.7, past)
+    fresh = ResponseBridge(built_mmm, posterior * 0.7, past, WEEKS)
+    X = torch.from_numpy(BUDGETS)
+    torch.testing.assert_close(updated(X), fresh(X))
+    assert not torch.allclose(updated(X), bridge(X))

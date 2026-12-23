@@ -87,6 +87,8 @@ def make_market(
     history_weeks: int = 104,
     weekly_budget: float = 100_000.0,
     noise_sd: float = 8_000.0,
+    spend_sd: float = 0.15,
+    spend_corr: float = 0.6,
 ) -> Market:
     """Build a market. Truth, history and noise use separate streams of `seed`."""
     if scenario not in SCENARIOS:
@@ -115,7 +117,8 @@ def make_market(
         noise_sd=noise_sd,
     )
 
-    common_sd, own_sd = (0.03, 0.01) if scenario == "stagnant" else (0.10, 0.15)
+    common_sd = spend_sd * np.sqrt(spend_corr)
+    own_sd = spend_sd * np.sqrt(1 - spend_corr)
     common = history_rng.normal(0, common_sd, (history_weeks, 1))
     own = history_rng.normal(0, own_sd, (history_weeks, n_channels))
     initial_spend = shares * weekly_budget
