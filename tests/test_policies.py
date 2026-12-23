@@ -52,6 +52,13 @@ def test_directed_only_redirects_its_slice(model):
     assert not np.allclose(explored, base, atol=100)
 
 
+def test_hold_keeps_the_current_spend(model):
+    current = np.array([70_000.0, 30_000.0])
+    constraints = Constraints(current, BUDGET)
+    spend = POLICIES["hold"](model, constraints, np.random.default_rng(0))
+    np.testing.assert_array_equal(spend, current)
+
+
 def test_project_stays_feasible():
     lower, upper = np.array([0.0, 0.2, 0.1]), np.array([0.3, 0.6, 0.4])
     shares = project(np.array([0.9, 0.1, -0.2]), lower, upper)

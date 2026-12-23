@@ -130,10 +130,16 @@ def directed(
     return shares * constraints.weekly_budget
 
 
+def hold(model, constraints, rng):
+    """Baseline that never changes the budget."""
+    return constraints.current.copy()
+
+
 POLICIES: dict[str, Policy] = {
     "greedy": greedy,
     "random": random_shift,
     "thompson": thompson,
     "ucb": ucb,
     "directed": directed,
+    "hold": hold,
 }

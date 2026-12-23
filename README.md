@@ -38,7 +38,7 @@ Output goes to `results/` (not in git): one raw CSV per run, `results.csv`,
 2. `bridge.py`: turns the fitted model's PyTensor graph into a differentiable torch
    function. It compiles once per run; each refit swaps in new draws.
 3. `model.py`: MMM settings and priors, and the BoTorch `EnsembleModel`.
-4. `policies.py`: the five policies, all `(model, constraints, rng) -> spend`.
+4. `policies.py`: the policies, all `(model, constraints, rng) -> spend`.
 5. `loop.py` and `metrics.py`: fit, choose, observe, refit; regret and uncertainty.
 
 | Policy | Choice each round |
@@ -47,6 +47,7 @@ Output goes to `results/` (not in git): one raw CSV per run, `results.csv`,
 | `random` | greedy plus a random shift of up to 2% of the budget |
 | `thompson` | best for one random posterior draw |
 | `ucb` | `qUpperConfidenceBound`, `beta=1` |
+| `hold` | never changes the budget (baseline) |
 | `directed` | greedy, but on 30% of rounds 10% of the budget goes where `log(1 + Var/sigma^2)` is highest |
 
 **Scenarios.** Both have 4 channels and 104 weeks of history, with 15% weekly spend
@@ -67,8 +68,8 @@ the results, not removed.
 ## First results
 
 Default settings, 5 seeds, 10 rounds. Median final regret in thousand sales, with the
-range over seeds. "Hold" never changes the budget; it was computed separately and is
-not in `summary.csv`.
+range over seeds. `hold` was added after this run and
+computed separately, so it is not in that run's `summary.csv`.
 
 | Policy | `hidden_channel` | `stagnant` |
 |---|---|---|
@@ -98,5 +99,7 @@ not in `summary.csv`.
 - The baseline prior (0.5 ± 0.2 of peak sales) is tighter than the default. The wider
   default let chains drift to implausibly low baselines.
 - Policy settings (`beta`, slice, probability, shift size) are untuned first guesses.
-- Remaining uncertainty often rises in `stagnant`. The cause has not been checked.
+- The uncertainty metric mostly measures the split of sales between baseline and media,
+  not which budget split is best. It often rises in `stagnant` while uncertainty about
+  the split falls, and it can vary noticeably between sampler seeds.
 - Few seeds: read differences between policies against the spread between seeds.
