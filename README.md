@@ -67,7 +67,7 @@ the results, not removed.
 
 ## First results
 
-Default settings, 5 seeds, 10 rounds. Median final regret in thousand sales, with the
+These used the older `--priors narrow_lam`. 5 seeds, 10 rounds. Median final regret in thousand sales, with the
 range over seeds. `hold` was added after this run and
 computed separately, so it is not in that run's `summary.csv`.
 

@@ -24,9 +24,14 @@ def _priors(baseline_sd, lam, beta_sd, alpha):
     }
 
 
-# "default" is the pymc-marketing default except for the tighter baseline.
+# Weekly spend is divided by the total budget, so `lam` = log(3) / half-saturation
+# share. The default puts 90% on a half-saturation between 5% and 200% of the budget.
+_WIDE_LAM = Prior("LogNormal", mu=np.log(3.5), sigma=1.1, dims="channel")
+
+# "narrow_lam" keeps the pymc-marketing channel priors and was too sure of itself.
 PRIORS = {
-    "default": _priors(0.2, (3, 1), 2.0, (1, 3)),
+    "default": _priors(0.2, (3, 1), 2.0, (1, 3)) | {"saturation_lam": _WIDE_LAM},
+    "narrow_lam": _priors(0.2, (3, 1), 2.0, (1, 3)),
     "tight": _priors(0.1, (9, 3), 0.5, (3, 6)),
     "wide": _priors(0.4, (1.5, 0.5), 4.0, (1, 1)),
 }
