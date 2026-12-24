@@ -89,6 +89,23 @@ computed separately, so it is not in that run's `summary.csv`.
   show which policy is best.
 - None of the 550 logged fits was flagged: no divergences, worst r-hat 1.04.
 
+## Knowledge gradient results
+
+Mean regret as % of the best possible media sales, 5 seeds, 10 rounds of 4 weeks,
+`default` priors:
+
+| Scenario | greedy | thompson | ucb | kg | hold |
+|---|---|---|---|---|---|
+| `hidden_channel` | 5.9 | 6.7 | 5.7 | **2.8** | 16.3 |
+| `stagnant` | 2.5 | 2.4 | 2.5 | 2.4 | 3.3 |
+
+KG kept funding the hidden channel when greedy and UCB cut it on two seeds. On
+`stagnant` the four are tied, and `hold` beats all of them on 2 of 5 seeds. In 12 of 440
+fits, divergences or r-hat were too high. Five seeds is a small sample.
+
+These runs varied the weekly total between 70% and 130% of the budget, known in advance.
+`scripts/run.py` keeps it fixed, so it will not reproduce these numbers exactly.
+
 ## Known limitations
 
 - The simulator uses the same adstock and saturation form as the MMM. Real data will
