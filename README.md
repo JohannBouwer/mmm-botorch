@@ -100,7 +100,7 @@ Mean regret as % of the best possible media sales, 5 seeds, 10 rounds of 4 weeks
 | `stagnant` | 2.5 | 2.4 | 2.5 | 2.4 | 3.3 |
 
 KG kept funding the hidden channel when greedy and UCB cut it on two seeds. On
-`stagnant` the four are tied, and `hold` beats all of them on 2 of 5 seeds. In 12 of 440
+`stagnant` the four are tied, and `hold` beats all of them on 2 of 5 seeds. In 16 of 440
 fits, divergences or r-hat were too high. Five seeds is a small sample.
 
 These runs varied the weekly total between 70% and 130% of the budget, known in advance.
