@@ -1,16 +1,22 @@
 import numpy as np
 import pytest
 import torch
+from conftest import WEEKS
 
+from mmm_botorch.kg import DrawResponse
 from mmm_botorch.model import ResponseModel
 from mmm_botorch.policies import POLICIES, Constraints, directed, project
+from mmm_botorch.simulator import L_MAX
 
 BUDGET = 100_000.0
 
 
 @pytest.fixture(scope="module")
-def model(bridge):
-    return ResponseModel(bridge, BUDGET, 500_000.0, noise_var=0.001)
+def model(bridge, kg_posterior, market):
+    draws = DrawResponse(kg_posterior, market.past_spend, WEEKS, BUDGET, L_MAX)
+    return ResponseModel(
+        bridge, BUDGET, 500_000.0, noise_var=0.001, draws=draws, rounds_left=5
+    )
 
 
 def test_model_shape_and_exact_moments(model):

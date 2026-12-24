@@ -7,7 +7,7 @@ from mmm_botorch.model import FitSettings
 def test_end_to_end_two_rounds():
     fit = FitSettings(draws=25, tune=50, chains=2, target_accept=0.8)
     experiment = Experiment("hidden_channel", n_channels=2, rounds=2, fit=fit)
-    results = run_policies(experiment, ["greedy", "thompson"], seed=0)
+    results = run_policies(experiment, ["greedy", "kg"], seed=0)
     assert len(results) == 2 * 3
     spend = results.loc[results["round"] < 2, ["spend_x1", "spend_x2"]].to_numpy()
     np.testing.assert_allclose(spend.sum(axis=1), 100_000)

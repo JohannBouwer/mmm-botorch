@@ -12,6 +12,7 @@ from pymc_marketing.mmm import MMM, GeometricAdstock, LogisticSaturation
 from pymc_marketing.mmm.scaling import FixedScaling, Scaling
 
 from mmm_botorch.bridge import ResponseBridge
+from mmm_botorch.kg import DrawResponse
 from mmm_botorch.simulator import L_MAX
 
 
@@ -109,7 +110,8 @@ class ResponseModel(EnsembleModel):
     """Posterior over window media sales as a function of budget shares.
 
     Inputs are shares of the weekly budget and outputs are multiples of
-    `sales_scale`, which keeps the optimiser well conditioned.
+    `sales_scale`, which keeps the optimiser well conditioned. Only knowledge gradient
+    needs `draws` and `rounds_left` (rounds that can still use what this one teaches).
     """
 
     def __init__(
@@ -119,6 +121,8 @@ class ResponseModel(EnsembleModel):
         sales_scale: float,
         noise_var: float,
         draw: int | None = None,
+        draws: DrawResponse | None = None,
+        rounds_left: int = 0,
     ):
         super().__init__()
         self._num_outputs = 1
@@ -127,6 +131,8 @@ class ResponseModel(EnsembleModel):
         self.sales_scale = sales_scale
         self.noise_var = noise_var
         self.draw = draw
+        self.draws = draws
+        self.rounds_left = rounds_left
 
     def single_draw(self, draw: int) -> "ResponseModel":
         return ResponseModel(

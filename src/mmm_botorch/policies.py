@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass
+from itertools import product
 
 import numpy as np
 import torch
@@ -10,7 +11,9 @@ from botorch.acquisition import (
 )
 from botorch.optim import optimize_acqf
 from botorch.sampling.base import MCSampler
+from botorch.sampling.normal import SobolQMCNormalSampler
 
+from mmm_botorch.kg import OBJECTIVE, OBSERVED, ReweightedDraws, kg_on_grid, with_kind
 from mmm_botorch.model import ResponseModel
 
 
@@ -130,6 +133,39 @@ def directed(
     return shares * constraints.weekly_budget
 
 
+def knowledge_gradient(
+    model, constraints, rng, num_fantasies: int = 256, num_decisions: int = 400
+):
+    """Expected sales now plus, for every round left, what this round would teach.
+
+    Tests are the greedy split and all moves of 0 or the full limit per channel. Next
+    decisions are random splits that can still be reached in the rounds left.
+    """
+    best_now = greedy(model, constraints, rng) / constraints.weekly_budget
+    if model.rounds_left == 0:
+        return best_now * constraints.weekly_budget
+    current, move = (
+        constraints.current / constraints.weekly_budget,
+        constraints.max_move,
+    )
+    signs = product((-1, 0, 1), repeat=len(current))
+    moves = [project(current + move * np.array(s), *constraints.bounds) for s in signs]
+    tests = np.unique(np.round([best_now, *moves], 9), axis=0)
+    reach = move * (model.rounds_left + 1)
+    lower, upper = np.maximum(current - reach, 0), np.minimum(current + reach, 1)
+    random = rng.dirichlet(np.ones(len(current)), num_decisions)
+    decisions = np.vstack([tests, *(project(r, lower, upper) for r in random)])
+
+    draws = ReweightedDraws(model.draws)
+    sampler = SobolQMCNormalSampler(torch.Size([num_fantasies]), seed=0)
+    gain = kg_on_grid(
+        draws, with_kind(tests, OBSERVED), with_kind(decisions, OBJECTIVE), sampler
+    )
+    now = model.draws(with_kind(tests, OBJECTIVE)).mean(-1)
+    shares = tests[int((now + model.rounds_left * gain).argmax())]
+    return project(shares, *constraints.bounds) * constraints.weekly_budget
+
+
 def hold(model, constraints, rng):
     """Baseline that never changes the budget."""
     return constraints.current.copy()
@@ -141,5 +177,6 @@ POLICIES: dict[str, Policy] = {
     "thompson": thompson,
     "ucb": ucb,
     "directed": directed,
+    "kg": knowledge_gradient,
     "hold": hold,
 }

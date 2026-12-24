@@ -46,3 +46,16 @@ def posterior(market):
 @pytest.fixture(scope="session")
 def bridge(built_mmm, posterior, market):
     return ResponseBridge(built_mmm, posterior, market.past_spend, WEEKS)
+
+
+@pytest.fixture(scope="session")
+def kg_posterior(posterior, built_mmm, market):
+    """The same draws with a baseline and noise, and `lam` per weekly budget."""
+    rng = np.random.default_rng(1)
+    dims, shape = ("chain", "draw"), (2, 5)
+    scale = built_mmm.model["channel_scale"].get_value()
+    return posterior.assign(
+        saturation_lam=posterior.saturation_lam * (market.weekly_budget / scale),
+        intercept_contribution=(dims, rng.normal(0.5, 0.05, shape)),
+        y_sigma=(dims, rng.uniform(0.01, 0.02, shape)),
+    )

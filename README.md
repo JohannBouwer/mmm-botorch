@@ -38,8 +38,10 @@ Output goes to `results/` (not in git): one raw CSV per run, `results.csv`,
 2. `bridge.py`: turns the fitted model's PyTensor graph into a differentiable torch
    function. It compiles once per run; each refit swaps in new draws.
 3. `model.py`: MMM settings and priors, and the BoTorch `EnsembleModel`.
-4. `policies.py`: the policies, all `(model, constraints, rng) -> spend`.
-5. `loop.py` and `metrics.py`: fit, choose, observe, refit; regret and uncertainty.
+4. `kg.py`: knowledge gradient without a GP. It imagines total sales (what a test shows),
+   reweights the MMM's draws, and judges the next split on media sales with carryover.
+5. `policies.py`: the policies, all `(model, constraints, rng) -> spend`.
+6. `loop.py` and `metrics.py`: fit, choose, observe, refit; regret and uncertainty.
 
 | Policy | Choice each round |
 |---|---|
@@ -47,6 +49,7 @@ Output goes to `results/` (not in git): one raw CSV per run, `results.csv`,
 | `random` | greedy plus a random shift of up to 2% of the budget |
 | `thompson` | best for one random posterior draw |
 | `ucb` | `qUpperConfidenceBound`, `beta=1` |
+| `kg` | knowledge gradient: expected sales now + rounds left x what the round would teach |
 | `hold` | never changes the budget (baseline) |
 | `directed` | greedy, but on 30% of rounds 10% of the budget goes where `log(1 + Var/sigma^2)` is highest |
 

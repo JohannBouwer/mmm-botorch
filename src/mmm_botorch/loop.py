@@ -4,10 +4,11 @@ import numpy as np
 import pandas as pd
 
 from mmm_botorch.bridge import ResponseBridge
+from mmm_botorch.kg import DrawResponse
 from mmm_botorch.metrics import optimal_path, path_response, remaining_uncertainty
 from mmm_botorch.model import FitSettings, ResponseModel, fit_mmm, window_noise_var
 from mmm_botorch.policies import POLICIES, Constraints
-from mmm_botorch.simulator import make_market
+from mmm_botorch.simulator import L_MAX, make_market
 
 
 @dataclass(frozen=True)
@@ -57,7 +58,16 @@ def run_policies(
                 )
             bridge.update(fit.posterior, market.past_spend)
             noise_var = window_noise_var(fit.posterior, weeks)
-            model = ResponseModel(bridge, budget, sales_scale, noise_var)
+            model = ResponseModel(
+                bridge,
+                budget,
+                sales_scale,
+                noise_var,
+                draws=DrawResponse(
+                    fit.posterior, market.past_spend, weeks, budget, L_MAX
+                ),
+                rounds_left=max(experiment.rounds - 1 - round_, 0),
+            )
             uncertainty = remaining_uncertainty(model, start)
             states.append({"uncertainty": uncertainty, **fit.diagnostics})
             print(

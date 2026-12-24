@@ -19,11 +19,11 @@ from mmm_botorch.simulator import SCENARIOS
 COLORS = dict(
     zip(
         POLICIES,
-        ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#666666"],
+        ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#666666"],
         strict=True,
     )
 )
-MARKERS = dict(zip(POLICIES, "osD^vX", strict=True))
+MARKERS = dict(zip(POLICIES, "osD^vPX", strict=True))
 TIE = 100.0  # sales; smaller regret differences count as a tie
 INK, MUTED, GRID = "#191919", "#666666", "#e7e7e7"
 
