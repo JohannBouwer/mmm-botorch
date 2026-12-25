@@ -1,8 +1,10 @@
-import time
+"""The MMM, and what its posterior draws say about sales and profit of a plan."""
+
 from dataclasses import dataclass
 
 import arviz as az
 import numpy as np
+import nutpie
 import pandas as pd
 import torch
 import xarray as xr
@@ -10,31 +12,21 @@ from botorch.models.ensemble import EnsembleModel
 from pymc_extras.prior import Prior
 from pymc_marketing.mmm import MMM, GeometricAdstock, LogisticSaturation
 from pymc_marketing.mmm.scaling import FixedScaling, Scaling
+from torch import Tensor
 
-from mmm_botorch.bridge import ResponseBridge
-from mmm_botorch.kg import DrawResponse
 from mmm_botorch.simulator import L_MAX
 
-
-def _priors(baseline_sd, lam, beta_sd, alpha):
-    return {
-        "intercept": Prior("Normal", mu=0.5, sigma=baseline_sd),
-        "saturation_lam": Prior("Gamma", alpha=lam[0], beta=lam[1], dims="channel"),
-        "saturation_beta": Prior("HalfNormal", sigma=beta_sd, dims="channel"),
-        "adstock_alpha": Prior("Beta", alpha=alpha[0], beta=alpha[1], dims="channel"),
-    }
-
-
-# Weekly spend is divided by the total budget, so `lam` = log(3) / half-saturation
-# share. The default puts 90% on a half-saturation between 5% and 200% of the budget.
-_WIDE_LAM = Prior("LogNormal", mu=np.log(3.5), sigma=1.1, dims="channel")
-
-# "narrow_lam" keeps the pymc-marketing channel priors and was too sure of itself.
+# Sales are divided by the best week of the history. Weekly spend is divided by the
+# typical total budget, so `lam` = log(3) / half-saturation share.
 PRIORS = {
-    "default": _priors(0.2, (3, 1), 2.0, (1, 3)) | {"saturation_lam": _WIDE_LAM},
-    "narrow_lam": _priors(0.2, (3, 1), 2.0, (1, 3)),
-    "tight": _priors(0.1, (9, 3), 0.5, (3, 6)),
-    "wide": _priors(0.4, (1.5, 0.5), 4.0, (1, 1)),
+    "intercept": Prior("Normal", mu=0.5, sigma=0.2),
+    # 90% on a half-saturation between 5% and 200% of the budget.
+    "saturation_lam": Prior("LogNormal", mu=np.log(3.5), sigma=1.1, dims="channel"),
+    # A channel is unlikely to sell more than half of the best week, and weekly noise is
+    # unlikely to be more than a fifth of it.
+    "saturation_beta": Prior("HalfNormal", sigma=0.25, dims="channel"),
+    "adstock_alpha": Prior("Beta", alpha=1, beta=3, dims="channel"),
+    "likelihood": Prior("Normal", sigma=Prior("HalfNormal", sigma=0.1), dims="date"),
 }
 
 
@@ -44,27 +36,14 @@ class FitSettings:
     tune: int = 1000
     chains: int = 4
     target_accept: float = 0.95
-    priors: str = "default"
     max_divergence_rate: float = 0.01
     max_rhat: float = 1.05
 
 
-@dataclass
-class Fit:
-    mmm: MMM
-    posterior: xr.Dataset
-    diagnostics: dict
-
-
-def fit_mmm(
-    data: pd.DataFrame,
-    channels: list[str],
-    spend_scale: float,
-    sales_scale: float,
-    settings: FitSettings,
-    seed: int,
-) -> Fit:
-    """Fit the MMM with fixed scales, so priors mean the same thing at every refit."""
+def build_mmm(
+    data: pd.DataFrame, channels: list[str], spend_scale: float, sales_scale: float
+) -> MMM:
+    """The scales are fixed, so priors mean the same thing at every refit."""
     mmm = MMM(
         date_column="date",
         target_column="sales",
@@ -75,22 +54,55 @@ def fit_mmm(
             target=FixedScaling(dims=(), value=sales_scale),
             channel=FixedScaling(dims=(), value=spend_scale),
         ),
-        model_config=PRIORS[settings.priors],
+        model_config=PRIORS,
     )
-    started = time.perf_counter()
-    idata = mmm.fit(
-        data.drop(columns="sales"),
-        data["sales"],
+    mmm.build_model(data[["date", *channels]], data["sales"])
+    return mmm
+
+
+_COMPILED = {}
+
+
+def _compiled(mmm: MMM, names: list[str], key: tuple):
+    """Compile once per market: refits only change the data, compiling takes ~40 s."""
+    if key not in _COMPILED:
+        _COMPILED.clear()
+        _COMPILED[key] = nutpie.compile_pymc_model(mmm.model, var_names=names)
+    compiled = _COMPILED[key]
+    used = {var.name for var in compiled.shared_var_keys}
+    values = {
+        name: var.get_value()
+        for name, var in mmm.model.named_vars.items()
+        if name in used
+    }
+    if set(values) != used:
+        raise RuntimeError(f"cannot refresh model data: {used - set(values)}")
+    return compiled.with_data(**values)
+
+
+def fit_mmm(
+    data: pd.DataFrame,
+    channels: list[str],
+    spend_scale: float,
+    sales_scale: float,
+    settings: FitSettings,
+    seed: int,
+) -> tuple[xr.Dataset, dict]:
+    """Posterior draws and convergence diagnostics."""
+    mmm = build_mmm(data, channels, spend_scale, sales_scale)
+    names = [rv.name for rv in mmm.model.free_RVs]
+    # Everything the compiled code may hold fixed is part of the key.
+    key = (tuple(channels), spend_scale, sales_scale)
+    idata = nutpie.sample(
+        _compiled(mmm, names, key),
         draws=settings.draws,
         tune=settings.tune,
         chains=settings.chains,
+        cores=settings.chains,
         target_accept=settings.target_accept,
-        nuts_sampler="nutpie",
-        random_seed=seed,
-        progressbar=False,
+        seed=seed,
+        progress_bar=False,
     )
-    seconds = time.perf_counter() - started
-    names = [rv.name for rv in mmm.model.free_RVs]
     posterior = idata["posterior"].to_dataset()[names].load()
     rhat = az.rhat(posterior)
     divergences = int(idata["sample_stats"]["diverging"].sum())
@@ -101,51 +113,70 @@ def fit_mmm(
         "divergences": divergences,
         "max_rhat": max_rhat,
         "bad_fit": not healthy,
-        "fit_seconds": seconds,
     }
-    return Fit(mmm, posterior, diagnostics)
+    return posterior, diagnostics
 
 
-class ResponseModel(EnsembleModel):
-    """Posterior over window media sales as a function of budget shares.
+class ProfitDraws:
+    """Sales and profit of a plan under every posterior draw, in pure torch.
 
-    Inputs are shares of the weekly budget and outputs are multiples of
-    `sales_scale`, which keeps the optimiser well conditioned. Only knowledge gradient
-    needs `draws` and `rounds_left` (rounds that can still use what this one teaches).
+    A plan is a `... x channels` tensor of shares: spend divided by `unit`, the average
+    weekly total of the history. Results are `... x n_draws`, divided by `sales_scale`.
     """
 
     def __init__(
         self,
-        bridge: ResponseBridge,
-        weekly_budget: float,
+        posterior: xr.Dataset,
+        past_spend: np.ndarray,
+        spend_scale: float,
         sales_scale: float,
-        noise_var: float,
-        draw: int | None = None,
-        draws: DrawResponse | None = None,
-        rounds_left: int = 0,
+        unit: float,
     ):
+        stacked = posterior.stack(sample=("chain", "draw"))
+
+        def draws(name):
+            values = stacked[name].transpose("sample", ...).values
+            return torch.tensor(np.array(values), dtype=torch.float64)
+
+        self.lam = draws("saturation_lam")
+        self.beta = draws("saturation_beta")
+        self.intercept = draws("intercept_contribution")
+        self.noise_sd = draws("y_sigma")
+        self.n_draws = len(self.lam)
+        self.per_share = unit / spend_scale
+        self.cost = unit / sales_scale
+        weights = draws("adstock_alpha")[:, None, :] ** torch.arange(L_MAX)[:, None]
+        weights = weights / weights.sum(dim=1, keepdim=True)
+        # The latest week comes first, to line up with lags 1, 2, ...
+        past = torch.tensor(past_spend[::-1][: L_MAX - 1] / spend_scale)
+        self.carryover = (weights[:, 1:] * past).sum(dim=1)
+        self.first_weight = weights[:, 0]
+
+    def sales(self, shares: Tensor) -> Tensor:
+        """Expected sales this week, baseline and carryover from the past included.
+
+        This is what a test shows, apart from noise.
+        """
+        spend = self.first_weight * self.per_share * shares[..., None, :]
+        media = self.beta * torch.tanh(self.lam * (self.carryover + spend) / 2)
+        return media.sum(-1) + self.intercept
+
+    def profit(self, shares: Tensor) -> Tensor:
+        """Media sales minus spend per week, if the plan keeps running."""
+        curve = torch.tanh(self.lam * self.per_share * shares[..., None, :] / 2)
+        return (self.beta * curve).sum(-1) - self.cost * shares.sum(-1, keepdim=True)
+
+
+class ProfitModel(EnsembleModel):
+    """BoTorch model of settled weekly profit, with one ensemble member per draw.
+
+    `rounds_left` is the number of weeks that can still use what this one teaches.
+    """
+
+    def __init__(self, draws: ProfitDraws, rounds_left: int = 0):
         super().__init__()
         self._num_outputs = 1
-        self.bridge = bridge
-        self.weekly_budget = weekly_budget
-        self.sales_scale = sales_scale
-        self.noise_var = noise_var
-        self.draw = draw
-        self.draws = draws
-        self.rounds_left = rounds_left
+        self.draws, self.rounds_left = draws, rounds_left
 
-    def single_draw(self, draw: int) -> "ResponseModel":
-        return ResponseModel(
-            self.bridge, self.weekly_budget, self.sales_scale, self.noise_var, draw
-        )
-
-    def forward(self, X: torch.Tensor) -> torch.Tensor:
-        values = self.bridge(X * self.weekly_budget) / self.sales_scale
-        if self.draw is not None:
-            values = values[..., [self.draw]]
-        return values.transpose(-1, -2).unsqueeze(-1)
-
-
-def window_noise_var(posterior: xr.Dataset, weeks: int) -> float:
-    """Noise variance of sales summed over the window, in scaled units."""
-    return weeks * float(np.mean(posterior["y_sigma"].values ** 2))
+    def forward(self, X: Tensor) -> Tensor:
+        return self.draws.profit(X).transpose(-1, -2).unsqueeze(-1)

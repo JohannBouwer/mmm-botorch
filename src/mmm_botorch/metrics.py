@@ -1,88 +1,66 @@
+"""The best plan, and what a fit believes next to the truth."""
+
 import numpy as np
-import torch
-from scipy.optimize import minimize
+import xarray as xr
 
-from mmm_botorch.model import ResponseModel
-from mmm_botorch.simulator import Truth
+from mmm_botorch.simulator import WEEKLY_BUDGET, Truth
 
 
-def path_response(
-    truth: Truth, path: np.ndarray, past: np.ndarray, weeks: int
-) -> np.ndarray:
-    """Noiseless media sales per round (`rounds x d` spend), plus the final tail."""
-    rounds, d = path.shape
-    spend = np.vstack([np.repeat(path, weeks, axis=0), np.zeros((truth.l_max - 1, d))])
-    weekly = truth.media_response(spend, past)
-    in_rounds = weekly[: rounds * weeks].reshape(rounds, weeks).sum(axis=1)
-    return np.append(in_rounds, weekly[rounds * weeks :].sum())
+def best_spend(lam, beta) -> np.ndarray:
+    """Settled spend per channel where one more unit of spend brings one of sales."""
+    steepest = np.maximum(lam * beta / 2, 1.0)  # slope at zero; below 1 it never pays
+    return 2 / lam * np.arccosh(np.sqrt(steepest))
 
 
-def optimal_path(
-    truth: Truth,
-    past: np.ndarray,
-    initial_spend: np.ndarray,
-    rounds: int,
-    weeks: int,
-    max_move: float,
-) -> np.ndarray:
-    """Best spend path under the budget and move limits, knowing the truth.
-
-    Response is concave in spend and the constraints are linear, so SLSQP finds the
-    global optimum.
-    """
-    budget, d = initial_spend.sum(), len(initial_spend)
-    start = initial_spend / budget
-    scale = path_response(truth, np.tile(initial_spend, (rounds, 1)), past, weeks).sum()
-    size = rounds * d
-    difference = np.eye(size) - np.eye(size, k=-d)
-    offset = np.concatenate([start, np.zeros(size - d)])
-    totals = np.kron(np.eye(rounds), np.ones(d))
-
-    def loss(x):
-        path = x.reshape(rounds, d) * budget
-        return -path_response(truth, path, past, weeks).sum() / scale
-
-    result = minimize(
-        loss,
-        np.tile(start, rounds),
-        method="SLSQP",
-        bounds=[(0, 1)] * size,
-        constraints=[
-            {"type": "eq", "fun": lambda x: totals @ x - 1, "jac": lambda x: totals},
-            {
-                "type": "ineq",
-                "fun": lambda x: max_move - (difference @ x - offset),
-                "jac": lambda x: -difference,
-            },
-            {
-                "type": "ineq",
-                "fun": lambda x: max_move + (difference @ x - offset),
-                "jac": lambda x: difference,
-            },
-        ],
-        options={"maxiter": 500, "ftol": 1e-10},
-    )
-    if not result.success:
-        raise RuntimeError(f"optimal path failed: {result.message}")
-    return result.x.reshape(rounds, d) * budget
+def best_path(truth: Truth, start: np.ndarray, rounds: int, step: float) -> np.ndarray:
+    """Spend of someone who knows the truth: go to the best plan and stay there."""
+    target, path = best_spend(truth.lam, truth.beta), [start]
+    for _ in range(rounds):
+        path.append(np.clip(target, path[-1] - step, path[-1] + step))
+    return np.array(path[1:])
 
 
-def remaining_uncertainty(model: ResponseModel, initial_spend: np.ndarray) -> float:
-    """Mean posterior sd of window sales over fixed reference budgets.
-
-    The references are the initial split, an equal split, and one split per channel
-    that gives it 40%. Past spend is set to zero so policies are comparable.
-    """
-    d = len(initial_spend)
+def reference_shares(d: int) -> np.ndarray:
+    """An equal split, twice (once as the starting split), and one 40% split each."""
     focused = np.full((d, d), 0.6 / (d - 1))
     np.fill_diagonal(focused, 0.4)
-    shares = np.vstack(
-        [initial_spend / initial_spend.sum(), np.full(d, 1 / d), focused]
-    )
-    bridge, past = model.bridge, model.bridge.past
-    bridge.past = np.zeros_like(past)
-    try:
-        variance = model.posterior(torch.from_numpy(shares)[:, None, :]).variance
-    finally:
-        bridge.past = past
-    return float(variance.sqrt().mean()) * model.sales_scale
+    return np.vstack([np.full((2, d), 1 / d), focused])
+
+
+def beliefs(
+    posterior: xr.Dataset, truth: Truth, spend_scale: float, sales_scale: float
+) -> dict:
+    """What a fit believes, next to the truth.
+
+    `kpi_sd` is the uncertainty about expected weekly sales, baseline included, averaged
+    over fixed budget splits. `lam` is per `spend_scale`, `beta` is in sales, and
+    `best_total` is the total budget with the highest settled profit.
+    """
+    stacked = posterior.stack(sample=("chain", "draw"))
+    lam = stacked["saturation_lam"].transpose("sample", "channel").values
+    beta = stacked["saturation_beta"].transpose("sample", "channel").values
+    beta = beta * sales_scale
+    baseline = stacked["intercept_contribution"].values * sales_scale
+    shares = reference_shares(lam.shape[1]) * WEEKLY_BUDGET / spend_scale
+    media = (beta[:, None] * np.tanh(lam[:, None] * shares / 2)).sum(-1)
+    row = {"kpi_sd": (baseline[:, None] + media).std(axis=0).mean()}
+    for name, draws, true in (
+        ("lam", lam, truth.lam * spend_scale),
+        ("beta", beta, truth.beta),
+    ):
+        for i, channel in enumerate(posterior["channel"].values):
+            low, high = np.quantile(draws[:, i], [0.05, 0.95])
+            row |= {
+                f"{name}_mean_{channel}": draws[:, i].mean(),
+                f"{name}_q05_{channel}": low,
+                f"{name}_q95_{channel}": high,
+                f"{name}_true_{channel}": true[i],
+            }
+    total = best_spend(lam / spend_scale, beta).sum(axis=1)
+    low, middle, high = np.quantile(total, [0.05, 0.5, 0.95])
+    return row | {
+        "best_total_q05": low,
+        "best_total_q50": middle,
+        "best_total_q95": high,
+        "best_total_true": best_spend(truth.lam, truth.beta).sum(),
+    }

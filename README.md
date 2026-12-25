@@ -1,125 +1,94 @@
-# mmm-botorch
+# Does exploring pay when an MMM sets the budget?
 
-Compares explore/exploit policies for marketing budgets. Each round, a
-[pymc-marketing](https://www.pymc-marketing.io/) MMM is refitted on all data so far,
-and [BoTorch](https://botorch.org/) picks the next spend. The market is simulated, so
-the true optimum is known.
+A marketing mix model (MMM) that picks next week's ad spend can simply take the plan with
+the highest expected profit (`greedy`). Or it can also value what a plan would teach it
+(knowledge gradient, `kg`). This repo compares the two in simulated markets, where the best
+plan is known, and varies how much `kg` values learning.
 
-## Setup
+**A gentle `kg` learns clearly more than `greedy` at about the same profit. It does not
+earn more within a year, and at full weight it earns less.**
 
-Needs [uv](https://docs.astral.sh/uv/). Python 3.13 and all packages are installed by:
+![Profit over greedy against uncertainty removed](notebooks/profit_vs_knowledge.png)
+
+Means over 12 markets after 52 weekly decisions, profit in thousands, with 90% intervals:
+
+| Policy | Profit | Against `greedy` | Uncertainty left about the best total budget |
+|---|---|---|---|
+| `greedy` | 6,836 | – | 69% |
+| `kg-0.25` | 6,832 | -4 (-78 to +79) | 54% |
+| `kg-0.5` | 6,818 | -18 (-84 to +61) | 49% |
+| `kg-1` | 6,758 | -78 (-137 to -16) | 41% |
+| `hold` (never changes the budget) | 5,792 | -1,044 (-1,248 to -839) | 97% |
+
+All results and charts are in `notebooks/kg_vs_greedy.html`. Download it and open it in a
+browser (it loads fonts and scripts from the internet, but needs no Python).
+
+## How `kg` decides
+
+Each week, `kg` scores every plan it considers and takes the best:
+
+```
+score = expected profit now + weight * weeks left * what this week would teach
+```
+
+*What this week would teach* is the expected gain in weekly profit from seeing its sales:
+
+1. Imagine 256 possible sales results, from the MMM's own uncertainty and noise.
+2. For each, reweight the MMM's posterior draws by how well they predicted those sales.
+3. With the updated draws, pick the best plan again. How much better is it than the plan
+   that looks best today?
+4. Average that gain.
+
+*Weeks left* counts the weeks after the next refit, so it falls from 50 to 0. The number in
+the policy's name is the *weight*: 0 is `greedy` and 1 is plain KG. A test has to promise
+at least 1 / weight times the profit it gives up.
+
+## The experiment
+
+- **Markets:** four channels with known carryover, saturation and noise. Only total sales
+  are visible. One year of history with varied spend.
+- **Decisions:** 52 weekly budgets, with an MMM refit every two weeks. Each channel may move
+  by 15% of the average past budget per week. The total is free, between 50% and 250% of
+  that average.
+- **Profit:** sales minus ad spend, without the noise. One unit of sales counts as one unit
+  of revenue. Policies compare plans by the weekly profit if the plan keeps running.
+- All policies face the same markets, history and noise.
+
+## The code
+
+| File in `src/mmm_botorch/` | What it does |
+|---|---|
+| `simulator.py` | the markets |
+| `model.py` | the [pymc-marketing](https://www.pymc-marketing.io/) MMM, and profit per posterior draw |
+| `kg.py` | the value of learning |
+| `policies.py` | `greedy` (optimised with [BoTorch](https://botorch.org/)), `kg` and its weight, `hold` |
+| `metrics.py` | the best plan, and what a fit believes next to the truth |
+| `experiment.py` | the weekly loop, and the command to run everything |
+
+## Run it
+
+Needs [uv](https://docs.astral.sh/uv/).
 
 ```
 uv sync
+uv run pytest                                  # about two minutes
+uv run marimo edit notebooks/kg_vs_greedy.py   # uses the saved results
+uv run python -m mmm_botorch.experiment --out results/rerun   # all 60 runs again, a few hours
 ```
 
-## Run
+The saved results are in `notebooks/data/`: one CSV per market and policy, and the fitted
+saturation curves in `curves.csv`.
 
-```
-uv run pytest                       # tests, a few minutes
-uv run python scripts/prior_check.py   # prior sensitivity on `stagnant`
-uv run python scripts/run.py        # full comparison, about 3.5 hours with 4 jobs
-```
+## Limitations
 
-A smaller comparison:
+- Twelve markets. The tie hides large differences: `kg-0.25` beats `greedy` in 5 of 12, and
+  one market (6) makes up most of its gains.
+- The weights 0.25 and 0.5 are too close to call one better.
+- The MMM has the same form as the markets. Real data will not fit this well.
+- Nothing changes over time: no trend, seasonality or drifting media effects. Drift would
+  make old knowledge less useful, but could also leave `greedy` stuck on old beliefs.
+- Past budgets were too low in all twelve markets, which explains most of the gap to `hold`.
+- One of the 1,620 fits was flagged for poor convergence. It was kept.
 
-```
-uv run python scripts/run.py --scenarios hidden_channel --policies greedy thompson --seeds 3 --rounds 4 --out results/small
-```
-
-`--jobs` sets how many runs go in parallel. Each uses 4 threads while sampling.
-Output goes to `results/` (not in git): one raw CSV per run, `results.csv`,
-`summary.csv`, `config.json` and four plots.
-
-## How it works
-
-1. `simulator.py`: market with known adstock, saturation and noise. It reveals only
-   total sales and carries adstock between rounds.
-2. `bridge.py`: turns the fitted model's PyTensor graph into a differentiable torch
-   function. It compiles once per run; each refit swaps in new draws.
-3. `model.py`: MMM settings and priors, and the BoTorch `EnsembleModel`.
-4. `kg.py`: knowledge gradient without a GP. It imagines total sales (what a test shows),
-   reweights the MMM's draws, and judges the next split on media sales with carryover.
-5. `policies.py`: the policies, all `(model, constraints, rng) -> spend`.
-6. `loop.py` and `metrics.py`: fit, choose, observe, refit; regret and uncertainty.
-
-| Policy | Choice each round |
-|---|---|
-| `greedy` | best mean over all posterior draws |
-| `random` | greedy plus a random shift of up to 2% of the budget |
-| `thompson` | best for one random posterior draw |
-| `ucb` | `qUpperConfidenceBound`, `beta=1` |
-| `kg` | knowledge gradient: expected sales now + rounds left x what the round would teach |
-| `hold` | never changes the budget (baseline) |
-| `directed` | greedy, but on 30% of rounds 10% of the budget goes where `log(1 + Var/sigma^2)` is highest |
-
-**Scenarios.** Both have 4 channels and 104 weeks of history, with 15% weekly spend
-variation and 0.6 correlation between channels. In `stagnant` the budget split has
-stayed equal. In `hidden_channel` a good channel has only had 3% of the budget.
-True parameters, history and noise all vary by seed; policies share them within a seed.
-
-**Rules.** The weekly budget is fixed, and a channel moves by at most 5% of the total
-budget per round. A round holds spend for 4 weeks.
-
-**Regret** compares true noiseless media sales with the best spend path from the same
-start under the same rules. It includes the carryover after the last round. Early
-regret can fall again, because the best path may accept a short-term loss.
-
-**Bad fits** have more than 1% divergences or an r-hat above 1.05. They are flagged in
-the results, not removed.
-
-## First results
-
-These used the older `--priors narrow_lam`. 5 seeds, 10 rounds. Median final regret in thousand sales, with the
-range over seeds. `hold` was added after this run and
-computed separately, so it is not in that run's `summary.csv`.
-
-| Policy | `hidden_channel` | `stagnant` |
-|---|---|---|
-| greedy | 551 (141 to 984) | 316 (104 to 448) |
-| random | 591 (201 to 979) | 185 (112 to 426) |
-| thompson | 468 (219 to 874) | 272 (168 to 566) |
-| ucb | 719 (149 to 1059) | 216 (90 to 376) |
-| directed | 534 (230 to 1116) | 184 (42 to 446) |
-| hold | 1490 (1060 to 2547) | 300 (93 to 469) |
-
-- With an underfunded channel, refitting and reallocating beats holding in 24 of 25 runs.
-- When the split is already reasonable, it beats holding in only 10 of 25 runs.
-- The spread between seeds is larger than the gaps between policies, so 5 seeds do not
-  show which policy is best.
-- None of the 550 logged fits was flagged: no divergences, worst r-hat 1.04.
-
-## Knowledge gradient results
-
-Mean regret as % of the best possible media sales, 5 seeds, 10 rounds of 4 weeks,
-`default` priors:
-
-| Scenario | greedy | thompson | ucb | kg | hold |
-|---|---|---|---|---|---|
-| `hidden_channel` | 5.9 | 6.7 | 5.7 | **2.8** | 16.3 |
-| `stagnant` | 2.5 | 2.4 | 2.5 | 2.4 | 3.3 |
-
-KG kept funding the hidden channel when greedy and UCB cut it on two seeds. On
-`stagnant` the four are tied, and `hold` beats all of them on 2 of 5 seeds. In 16 of 440
-fits, divergences or r-hat were too high. Five seeds is a small sample.
-
-These runs varied the weekly total between 70% and 130% of the budget, known in advance.
-`scripts/run.py` keeps it fixed, so it will not reproduce these numbers exactly.
-
-## Known limitations
-
-- The simulator uses the same adstock and saturation form as the MMM. Real data will
-  not match the model this well, so expect worse results in practice.
-- No seasonality, trend, controls or changing media effects.
-- Each decision only looks at its own 4-week window and the carryover after it, assuming
-  spend then stops. No policy plans several rounds ahead.
-- Spend is scaled by the weekly budget instead of pymc-marketing's default of each
-  channel's maximum. With the default, the prior assumes an underfunded channel is
-  almost saturated.
-- The baseline prior (0.5 ± 0.2 of peak sales) is tighter than the default. The wider
-  default let chains drift to implausibly low baselines.
-- Policy settings (`beta`, slice, probability, shift size) are untuned first guesses.
-- The uncertainty metric mostly measures the split of sales between baseline and media,
-  not which budget split is best. It often rises in `stagnant` while uncertainty about
-  the split falls, and it can vary noticeably between sampler seeds.
-- Few seeds: read differences between policies against the spread between seeds.
+This started as a wider set of experiments with more policies and markets. Only the ones
+behind this comparison are included.

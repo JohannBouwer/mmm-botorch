@@ -1,61 +1,44 @@
 import numpy as np
 import pytest
 import xarray as xr
-from pymc_marketing.mmm import MMM, GeometricAdstock, LogisticSaturation
 
-from mmm_botorch.bridge import ResponseBridge
-from mmm_botorch.simulator import L_MAX, make_market
+from mmm_botorch.model import ProfitDraws
+from mmm_botorch.simulator import make_market
 
-WEEKS = 4
+SCALE, SALES, UNIT = 1e5, 6e5, 1.1e5
 
 
 @pytest.fixture(scope="session")
 def market():
-    return make_market("hidden_channel", n_channels=2, seed=1)
+    return make_market(0)
 
 
-@pytest.fixture(scope="session")
-def built_mmm(market):
-    mmm = MMM(
-        date_column="date",
-        target_column="sales",
-        channel_columns=market.channels,
-        adstock=GeometricAdstock(l_max=L_MAX),
-        saturation=LogisticSaturation(),
-    )
-    mmm.build_model(market.history.drop(columns="sales"), market.history["sales"])
-    return mmm
-
-
-@pytest.fixture(scope="session")
-def posterior(market):
-    """Hand-made draws, so the bridge tests need no sampling."""
-    rng = np.random.default_rng(0)
-    shape = (2, 5, len(market.channels))
-    dims = ("chain", "draw", "channel")
-    return xr.Dataset(
+def make_draws(market, n, lam_sd, beta_sd, noise_sd):
+    """Hand-made posterior draws around the truth, so most tests need no sampling."""
+    truth, rng = market.truth, np.random.default_rng(0)
+    dims, size = ("chain", "draw", "channel"), (2, n, 4)
+    lam = truth.lam * SCALE * rng.lognormal(0, lam_sd, size)
+    beta = truth.beta / SALES * rng.lognormal(0, beta_sd, size)
+    posterior = xr.Dataset(
         {
-            "adstock_alpha": (dims, rng.uniform(0.1, 0.8, shape)),
-            "saturation_lam": (dims, rng.uniform(0.3, 3.0, shape)),
-            "saturation_beta": (dims, rng.uniform(0.1, 0.6, shape)),
+            "saturation_lam": (dims, lam),
+            "saturation_beta": (dims, beta),
+            "adstock_alpha": (dims, np.broadcast_to(truth.alpha, size)),
+            "intercept_contribution": (dims[:2], np.full(size[:2], 0.6)),
+            "y_sigma": (dims[:2], np.full(size[:2], noise_sd)),
         },
-        coords={"chain": range(2), "draw": range(5), "channel": market.channels},
+        coords={"channel": market.channels},
     )
+    return ProfitDraws(posterior, market.past_spend, SCALE, SALES, UNIT)
 
 
 @pytest.fixture(scope="session")
-def bridge(built_mmm, posterior, market):
-    return ResponseBridge(built_mmm, posterior, market.past_spend, WEEKS)
+def certain(market):
+    """Draws that all equal the truth, apart from rounding."""
+    return make_draws(market, 20, 1e-6, 1e-6, noise_sd=0.015)
 
 
 @pytest.fixture(scope="session")
-def kg_posterior(posterior, built_mmm, market):
-    """The same draws with a baseline and noise, and `lam` per weekly budget."""
-    rng = np.random.default_rng(1)
-    dims, shape = ("chain", "draw"), (2, 5)
-    scale = built_mmm.model["channel_scale"].get_value()
-    return posterior.assign(
-        saturation_lam=posterior.saturation_lam * (market.weekly_budget / scale),
-        intercept_contribution=(dims, rng.normal(0.5, 0.05, shape)),
-        y_sigma=(dims, rng.uniform(0.01, 0.02, shape)),
-    )
+def uncertain(market):
+    """Draws that disagree about saturation, so there is something to learn."""
+    return make_draws(market, 200, 0.5, 0.3, noise_sd=0.005)

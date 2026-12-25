@@ -1,72 +1,99 @@
 import numpy as np
 import pytest
 import torch
-from conftest import WEEKS
+from conftest import UNIT
 
-from mmm_botorch.kg import DrawResponse
-from mmm_botorch.model import ResponseModel
-from mmm_botorch.policies import POLICIES, Constraints, directed, project
-from mmm_botorch.simulator import L_MAX
+from mmm_botorch.kg import learning_value
+from mmm_botorch.metrics import best_spend
+from mmm_botorch.model import ProfitModel
+from mmm_botorch.policies import (
+    POLICIES,
+    Constraints,
+    greedy,
+    knowledge_gradient,
+    project,
+)
 
-BUDGET = 100_000.0
-
-
-@pytest.fixture(scope="module")
-def model(bridge, kg_posterior, market):
-    draws = DrawResponse(kg_posterior, market.past_spend, WEEKS, BUDGET, L_MAX)
-    return ResponseModel(
-        bridge, BUDGET, 500_000.0, noise_var=0.001, draws=draws, rounds_left=5
-    )
+START, FREE = np.full(4, UNIT / 4), (0.5, 2.5)
 
 
-def test_model_shape_and_exact_moments(model):
-    X = torch.rand(3, 2, 2, dtype=torch.float64)
-    values = model(X)
-    assert values.shape == (3, model.bridge.n_draws, 2, 1)
-    torch.testing.assert_close(model.posterior(X).mean, values.mean(dim=1))
+def pick(policy, model, constraints, **settings):
+    return policy(model, constraints, np.random.default_rng(0), **settings)
 
 
-@pytest.mark.parametrize("max_move", [0.05, 1.0])
-def test_greedy_matches_grid_search(model, max_move):
-    current = np.array([70_000.0, 30_000.0])
-    constraints = Constraints(current, BUDGET, max_move)
-    lower, upper = constraints.bounds
-    first = np.linspace(lower[0], upper[0], 2001)
-    grid = np.column_stack([first, 1 - first])
-    mean = model.bridge(torch.from_numpy(grid * BUDGET)).mean(dim=-1).numpy()
-    spend = POLICIES["greedy"](model, constraints, np.random.default_rng(0))
-    np.testing.assert_allclose(spend / BUDGET, grid[mean.argmax()], atol=2e-3)
+@pytest.mark.parametrize("name", ["greedy", "kg-0.25", "kg-1"])
+def test_finds_the_best_plan_when_the_model_is_right(certain, market, name):
+    model, spend = ProfitModel(certain, rounds_left=10), START
+    for _ in range(12):
+        before = spend
+        spend = pick(POLICIES[name], model, Constraints(before, UNIT, 0.05, FREE))
+        assert np.abs(spend - before).max() <= 0.05 * UNIT + 1e-6
+    best = best_spend(market.truth.lam, market.truth.beta)
+    np.testing.assert_allclose(spend, best, atol=0.03 * UNIT)
 
 
 @pytest.mark.parametrize("name", POLICIES)
-@pytest.mark.parametrize("current", [[70_000.0, 30_000.0], [98_000.0, 2_000.0]])
-def test_policies_respect_budget_and_move_limits(model, name, current):
-    current = np.array(current)
-    constraints = Constraints(current, BUDGET)
-    for seed in range(5):
-        spend = POLICIES[name](model, constraints, np.random.default_rng(seed))
-        assert spend.sum() == pytest.approx(BUDGET, abs=1e-3)
-        assert (spend >= 0).all()
-        assert np.abs(spend - current).max() <= 0.05 * BUDGET + 1e-3
+def test_respects_the_limits(uncertain, name):
+    model = ProfitModel(uncertain, rounds_left=10)
+    current = np.array([0.55, 0.02, 0.3, 0.2]) * UNIT
+    spend = pick(POLICIES[name], model, Constraints(current, UNIT, 0.15, (0.5, 1.1)))
+    assert (spend >= 0).all()
+    assert np.abs(spend - current).max() <= 0.15 * UNIT + 1e-6
+    assert spend.sum() <= 1.1 * UNIT + 1e-6
 
 
-def test_directed_only_redirects_its_slice(model):
-    constraints = Constraints(np.array([50_000.0, 50_000.0]), BUDGET, 1.0)
-    base = POLICIES["greedy"](model, constraints, np.random.default_rng(0))
-    explored = directed(model, constraints, np.random.default_rng(0), probability=1.0)
-    assert (explored >= 0.9 * base - 100).all()
-    assert not np.allclose(explored, base, atol=100)
+def test_hold_keeps_the_current_spend():
+    spend = pick(POLICIES["hold"], None, Constraints(START, UNIT, 0.15, FREE))
+    np.testing.assert_array_equal(spend, START)
 
 
-def test_hold_keeps_the_current_spend(model):
-    current = np.array([70_000.0, 30_000.0])
-    constraints = Constraints(current, BUDGET)
-    spend = POLICIES["hold"](model, constraints, np.random.default_rng(0))
-    np.testing.assert_array_equal(spend, current)
+def test_weight_moves_kg_from_greedy_to_exploring(uncertain):
+    model, limits = ProfitModel(uncertain, 50), Constraints(START, UNIT, 0.15, FREE)
+    best = pick(greedy, model, limits)
+    zero = pick(knowledge_gradient, model, limits, weight=0)
+    np.testing.assert_array_equal(zero, best)
+    # A tiny weight still picks the greedy plan, but through the full calculation.
+    tiny = pick(knowledge_gradient, model, limits, weight=1e-9)
+    np.testing.assert_allclose(tiny, best, atol=1)
+
+    def profit_now(name):
+        spend = pick(POLICIES[name], model, limits)
+        return uncertain.profit(torch.from_numpy(spend / UNIT)).mean()
+
+    # More weight on learning never means more expected profit this week.
+    earned = [profit_now(name) for name in ("greedy", "kg-0.25", "kg-1")]
+    assert earned[0] >= earned[1] - 1e-9 >= earned[2] - 2e-9
+    assert earned[2] < earned[0]
 
 
-def test_project_stays_feasible():
-    lower, upper = np.array([0.0, 0.2, 0.1]), np.array([0.3, 0.6, 0.4])
-    shares = project(np.array([0.9, 0.1, -0.2]), lower, upper)
-    assert shares.sum() == pytest.approx(1)
-    assert (shares >= lower).all() and (shares <= upper).all()
+def test_kg_is_greedy_when_nothing_can_be_learned_in_time(uncertain):
+    model, limits = ProfitModel(uncertain, 0), Constraints(START, UNIT, 0.15, FREE)
+    expected = pick(greedy, model, limits)
+    np.testing.assert_array_equal(pick(POLICIES["kg-1"], model, limits), expected)
+
+
+def test_learning_value_agrees_with_plain_simulation(uncertain):
+    """Bayes' rule written out for one test, with ordinary random numbers."""
+    rng = np.random.default_rng(1)
+    test = torch.tensor([[0.4, 0.1, 0.4, 0.1]], dtype=torch.float64)
+    decisions = torch.from_numpy(rng.uniform(0, 0.8, (50, 4)))
+    expected = uncertain.sales(test[0]).numpy()
+    profit, sd = uncertain.profit(decisions).numpy(), uncertain.noise_sd.numpy()
+    today, gains = profit.mean(axis=1).argmax(), []
+    for _ in range(20_000):
+        true = rng.integers(len(expected))
+        sales = rng.normal(expected[true], sd[true])
+        weights = np.exp(-0.5 * ((sales - expected) / sd) ** 2) / sd
+        updated = profit @ (weights / weights.sum())
+        gains.append(updated.max() - updated[today])
+    ours = learning_value(uncertain, test, decisions, num_fantasies=8192)
+    assert ours[0] > 0
+    np.testing.assert_allclose(ours[0], np.mean(gains), rtol=0.05)
+
+
+def test_project_only_moves_the_total_when_needed():
+    lower, upper = np.zeros(3), np.ones(3)
+    inside = np.array([0.5, 0.4, 0.3])
+    np.testing.assert_allclose(project(inside, lower, upper, (0.5, 2.0)), inside)
+    assert project(inside, lower, upper, (1.5, 2.0)).sum() == pytest.approx(1.5)
+    assert project(inside, lower, upper, (0.5, 1.0)).sum() == pytest.approx(1.0)

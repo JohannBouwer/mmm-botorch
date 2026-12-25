@@ -11,3 +11,6 @@ wheels/
 
 # Experiment output
 results/
+
+# marimo session cache
+__marimo__/

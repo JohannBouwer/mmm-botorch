@@ -1,18 +1,19 @@
 [project]
 name = "mmm-botorch"
 version = "0.1.0"
-description = "Explore/exploit policies for marketing budgets with a refitted MMM and BoTorch"
+description = "Knowledge gradient against greedy for marketing budgets, with a refitted MMM"
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "botorch>=0.18.1",
+    "marimo>=0.26.1",
     "matplotlib",
     "numpy",
     "nutpie>=0.16.11",
     "pandas",
     "pymc>=6.5.1",
     "pymc-marketing>=1.6.1",
-    "pytensor>=3.4.1",
+    "tabulate>=0.10.0",
     "torch>=2.16.0",
 ]
 
@@ -36,3 +37,6 @@ testpaths = ["tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
+
+[tool.marimo.display]
+theme = "light"
