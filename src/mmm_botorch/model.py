@@ -33,7 +33,7 @@ PRIORS = {
 @dataclass(frozen=True)
 class FitSettings:
     draws: int = 500
-    tune: int = 1000
+    tune: int = 500
     chains: int = 4
     target_accept: float = 0.95
     max_divergence_rate: float = 0.01
@@ -170,13 +170,14 @@ class ProfitDraws:
 class ProfitModel(EnsembleModel):
     """BoTorch model of settled weekly profit, with one ensemble member per draw.
 
-    `rounds_left` is the number of weeks that can still use what this one teaches.
+    `week` counts from 0, and `rounds_left` is the number of weeks that can still use
+    what this one teaches.
     """
 
-    def __init__(self, draws: ProfitDraws, rounds_left: int = 0):
+    def __init__(self, draws: ProfitDraws, rounds_left: int = 0, week: int = 0):
         super().__init__()
         self._num_outputs = 1
-        self.draws, self.rounds_left = draws, rounds_left
+        self.draws, self.rounds_left, self.week = draws, rounds_left, week
 
     def forward(self, X: Tensor) -> Tensor:
         return self.draws.profit(X).transpose(-1, -2).unsqueeze(-1)

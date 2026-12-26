@@ -2,6 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from mmm_botorch.metrics import best_spend
 from mmm_botorch.simulator import SPEND_CORRELATION, SPEND_SD, make_market
 
 EQUAL = np.full(4, 25_000.0)
@@ -58,3 +59,15 @@ def test_history_varies_as_intended():
 def test_rejects_impossible_spend(spend):
     with pytest.raises(ValueError):
         make_market(0).step(spend)
+
+
+def test_hidden_channel_is_strong_but_hardly_used():
+    for seed in range(12):
+        usual, market = make_market(seed), make_market(seed, "hidden")
+        spend = market.history[market.channels].sum()
+        assert spend["x4"] / spend.sum() == pytest.approx(0.03, abs=0.005)
+        best = best_spend(market.truth.lam, market.truth.beta)
+        assert best[3] / best.sum() > 0.27
+        # Nothing else differs between the two situations.
+        np.testing.assert_array_equal(market.truth.beta[:3], usual.truth.beta[:3])
+        np.testing.assert_array_equal(market.truth.lam[:3], usual.truth.lam[:3])

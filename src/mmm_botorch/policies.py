@@ -142,15 +142,15 @@ def knowledge_gradient(
     return project(shares, *constraints.bounds, total) * constraints.unit
 
 
-def hold(model, constraints, rng):
-    """Baseline that never changes the budget."""
-    return constraints.current.copy()
+def monthly_switch(model, constraints, rng):
+    """Four weeks of full KG to learn, four weeks of `greedy` to use it, and so on."""
+    exploring = (model.week // 4) % 2 == 0
+    return (knowledge_gradient if exploring else greedy)(model, constraints, rng)
 
 
 POLICIES = {
     "greedy": greedy,
+    "kg-monthly": monthly_switch,
     "kg-0.25": partial(knowledge_gradient, weight=0.25),
-    "kg-0.5": partial(knowledge_gradient, weight=0.5),
-    "kg-1": partial(knowledge_gradient, weight=1.0),
-    "hold": hold,
+    "kg-1": knowledge_gradient,
 }

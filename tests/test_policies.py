@@ -42,9 +42,16 @@ def test_respects_the_limits(uncertain, name):
     assert spend.sum() <= 1.1 * UNIT + 1e-6
 
 
-def test_hold_keeps_the_current_spend():
-    spend = pick(POLICIES["hold"], None, Constraints(START, UNIT, 0.15, FREE))
-    np.testing.assert_array_equal(spend, START)
+def test_monthly_switch_explores_in_every_other_month(uncertain):
+    limits = Constraints(START, UNIT, 0.15, FREE)
+    plans = {name: [] for name in ("greedy", "kg-1", "kg-monthly")}
+    for name, found in plans.items():
+        for week in (0, 3, 4, 7, 8):
+            model = ProfitModel(uncertain, rounds_left=40, week=week)
+            found.append(pick(POLICIES[name], model, limits))
+    greedy_, kg, switch = plans.values()
+    assert not np.allclose(greedy_[0], kg[0])
+    np.testing.assert_array_equal(switch, [kg[0], kg[1], *greedy_[2:4], kg[4]])
 
 
 def test_weight_moves_kg_from_greedy_to_exploring(uncertain):

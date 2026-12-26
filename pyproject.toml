@@ -1,7 +1,7 @@
 [project]
 name = "mmm-botorch"
 version = "0.1.0"
-description = "Knowledge gradient against greedy for marketing budgets, with a refitted MMM"
+description = "Does testing pay when a refitted MMM sets the marketing budget?"
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
 dependencies = [

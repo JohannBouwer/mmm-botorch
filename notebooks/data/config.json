@@ -1,7 +1,6 @@
 {
   "history_weeks": 52,
   "rounds": 52,
-  "refit_every": 2,
   "max_move": 0.15,
   "total_range": [
     0.5,
@@ -9,7 +8,7 @@
   ],
   "fit": {
     "draws": 500,
-    "tune": 1000,
+    "tune": 500,
     "chains": 4,
     "target_accept": 0.95,
     "max_divergence_rate": 0.01,
@@ -17,10 +16,9 @@
   },
   "policies": [
     "greedy",
+    "kg-monthly",
     "kg-0.25",
-    "kg-0.5",
-    "kg-1",
-    "hold"
+    "kg-1"
   ],
   "seeds": 12
 }
