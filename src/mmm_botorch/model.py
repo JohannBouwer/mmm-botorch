@@ -1,5 +1,6 @@
 """The MMM, and what its posterior draws say about sales and profit of a plan."""
 
+from copy import copy
 from dataclasses import dataclass
 
 import arviz as az
@@ -151,6 +152,15 @@ class ProfitDraws:
         past = torch.tensor(past_spend[::-1][: L_MAX - 1] / spend_scale)
         self.carryover = (weights[:, 1:] * past).sum(dim=1)
         self.first_weight = weights[:, 0]
+
+    def only(self, index: int) -> "ProfitDraws":
+        """The same, but with a single draw: one version of the truth."""
+        one = copy(self)
+        for name, value in vars(self).items():
+            if isinstance(value, Tensor):
+                setattr(one, name, value[index : index + 1])
+        one.n_draws = 1
+        return one
 
     def sales(self, shares: Tensor) -> Tensor:
         """Expected sales this week, baseline and carryover from the past included.

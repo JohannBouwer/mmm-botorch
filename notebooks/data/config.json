@@ -16,6 +16,7 @@
   },
   "policies": [
     "greedy",
+    "ts",
     "kg-monthly",
     "kg-0.25",
     "kg-1"

@@ -12,6 +12,7 @@ from mmm_botorch.policies import (
     greedy,
     knowledge_gradient,
     project,
+    thompson,
 )
 
 START, FREE = np.full(4, UNIT / 4), (0.5, 2.5)
@@ -21,7 +22,7 @@ def pick(policy, model, constraints, **settings):
     return policy(model, constraints, np.random.default_rng(0), **settings)
 
 
-@pytest.mark.parametrize("name", ["greedy", "kg-0.25", "kg-1"])
+@pytest.mark.parametrize("name", ["greedy", "ts", "kg-0.25", "kg-1"])
 def test_finds_the_best_plan_when_the_model_is_right(certain, market, name):
     model, spend = ProfitModel(certain, rounds_left=10), START
     for _ in range(12):
@@ -40,6 +41,23 @@ def test_respects_the_limits(uncertain, name):
     assert (spend >= 0).all()
     assert np.abs(spend - current).max() <= 0.15 * UNIT + 1e-6
     assert spend.sum() <= 1.1 * UNIT + 1e-6
+
+
+def test_thompson_takes_the_best_plan_of_one_draw(uncertain):
+    limits = Constraints(START, UNIT, 1.0, FREE)
+    model, plans = ProfitModel(uncertain), []
+    for seed in range(5):
+        index = int(np.random.default_rng(seed).integers(uncertain.n_draws))
+        plan = thompson(model, limits, np.random.default_rng(seed)) / UNIT
+        one = uncertain.only(index)
+        tried = np.random.default_rng(9).dirichlet(np.ones(4), 2_000)
+        tried *= np.random.default_rng(8).uniform(*FREE, (2_000, 1))
+        tried = np.array([project(t, *limits.bounds, FREE) for t in tried])
+        earned = one.profit(torch.from_numpy(np.vstack([plan, tried])))[:, 0]
+        assert earned[0] >= earned[1:].max() - 1e-6
+        plans.append(plan)
+    assert np.std(plans, axis=0).max() > 0.01
+    assert uncertain.n_draws == len(uncertain.lam) > 1  # the original is untouched
 
 
 def test_monthly_switch_explores_in_every_other_month(uncertain):

@@ -11,6 +11,7 @@ from botorch.optim import optimize_acqf
 from botorch.sampling.base import MCSampler
 
 from mmm_botorch.kg import learning_value
+from mmm_botorch.model import ProfitModel
 
 
 @dataclass(frozen=True)
@@ -101,6 +102,12 @@ def greedy(model, constraints, rng):
     return shares * constraints.unit
 
 
+def thompson(model, constraints, rng):
+    """Thompson sampling: the best plan if one random draw were the truth."""
+    one = model.draws.only(int(rng.integers(model.draws.n_draws)))
+    return greedy(ProfitModel(one), constraints, rng)
+
+
 def knowledge_gradient(
     model,
     constraints,
@@ -150,6 +157,7 @@ def monthly_switch(model, constraints, rng):
 
 POLICIES = {
     "greedy": greedy,
+    "ts": thompson,
     "kg-monthly": monthly_switch,
     "kg-0.25": partial(knowledge_gradient, weight=0.25),
     "kg-1": knowledge_gradient,

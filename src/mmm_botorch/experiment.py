@@ -34,9 +34,6 @@ class Experiment:
     fit: FitSettings = FitSettings()
 
 
-CURVE_SPEND = np.linspace(0, 100_000, 41)  # per channel and week
-
-
 def fit_seed(seed: int, round_: int) -> int:
     return 1000 * seed + round_
 
@@ -109,50 +106,6 @@ def run_one(situation: str, seed: int, policy: str, out: Path) -> str:
     return f"{situation} seed {seed} {policy}"
 
 
-def saturation_curves(situation: str, seed: int, out: Path) -> pd.DataFrame:
-    """Saturation curves of one market before the test and after it, per policy.
-
-    The runs do not store their draws. Everything is seeded, so the saved spend rebuilds
-    the data and a refit gives the same model. Raises if it does not match the run.
-    """
-    torch.set_num_threads(1)
-    experiment, frames = Experiment(), []
-    for policy in ("before", *POLICIES):  # before the test it is the same for each
-        market = make_market(seed, situation, experiment.history_weeks)
-        data, channels, truth = market.history, market.channels, market.truth
-        sales_scale = float(data["sales"].max())
-        before = policy == "before"
-        file = f"results_{seed}_{'greedy' if before else policy}.csv"
-        saved = pd.read_csv(out / situation / file)
-        week = 0 if before else experiment.rounds
-        for spend in saved[[f"spend_{c}" for c in channels]].to_numpy()[:week]:
-            data = pd.concat([data, market.step(spend)], ignore_index=True)
-        posterior, _ = fit_mmm(
-            data,
-            channels,
-            WEEKLY_BUDGET,
-            sales_scale,
-            experiment.fit,
-            fit_seed(seed, week),
-        )
-        stacked = posterior.stack(sample=("chain", "draw"))
-        for i, channel in enumerate(channels):
-            lam = stacked["saturation_lam"].sel(channel=channel).values
-            beta = stacked["saturation_beta"].sel(channel=channel).values * sales_scale
-            expected = saved[f"beta_mean_{channel}"].iloc[week]
-            if not np.isclose(beta.mean(), expected, rtol=1e-3):
-                raise RuntimeError(f"refit differs: {situation} seed {seed} {policy}")
-            curves = np.tanh(lam[:, None] * CURVE_SPEND / WEEKLY_BUDGET / 2)
-            low, middle, high = np.quantile(
-                beta[:, None] * curves, [0.05, 0.5, 0.95], axis=0
-            )
-            true = truth.beta[i] * np.tanh(truth.lam[i] * CURVE_SPEND / 2)
-            columns = {"spend": CURVE_SPEND, "q05": low, "q50": middle, "q95": high}
-            labels = {"seed": seed, "policy": policy, "channel": channel}
-            frames.append(pd.DataFrame(labels | columns | {"true": true}))
-    return pd.concat(frames)
-
-
 def run(out: Path, seeds: int, jobs: int) -> None:
     for situation in SITUATIONS:
         (out / situation).mkdir(parents=True, exist_ok=True)
@@ -168,12 +121,6 @@ def run(out: Path, seeds: int, jobs: int) -> None:
     with ProcessPoolExecutor(jobs) as pool:
         for future in as_completed([pool.submit(run_one, *t, out) for t in todo]):
             print(f"finished {future.result()}", flush=True)
-        for situation in SITUATIONS:
-            file = out / situation / "curves.csv"
-            if todo or not file.exists():
-                repeated = [situation] * seeds, range(seeds), [out] * seeds
-                frames = pool.map(saturation_curves, *repeated)
-                pd.concat(frames).round(1).to_csv(file, index=False)
 
 
 if __name__ == "__main__":

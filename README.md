@@ -1,33 +1,39 @@
-# You don't know what your past budget missed. Test a little anyway.
+# Explore or exploit? Letting an MMM set the budget
 
-A marketing mix model (MMM) that sets next week's ad budget can simply take the plan with the
-highest expected profit (`greedy`). Or it can sometimes spend money to learn (knowledge
-gradient, `kg`). This repo compares the two in simulated markets, where the best budget is
-known, in two situations:
+A marketing mix model (MMM) that sets next week's ad budget can follow its best guess, or
+sometimes spend money to learn. This repo compares the two in simulated markets, where the
+best budget is known. It builds on [a post by PyMC
+Labs](https://www.pymc-labs.com/blog-posts/exploration-vs-exploitation-marketing-budget-allocation)
+and adds *knowledge gradient* (KG), which weighs what a test would teach against what it
+costs.
+
+The write-up is in `notebooks/explore_or_exploit.html`. Download it and open it in a browser
+(it loads fonts and scripts from the internet, but needs no Python).
+
+There are two tests:
 
 - **Balanced past:** every channel got a fair share of the past budget.
 - **Hidden channel:** the strongest channel got only 3% of it.
 
-**With a balanced past, testing every other month is a tie. With a hidden channel, it earns
-clearly more. Real teams don't know which situation they are in, which is the best argument
-for testing a little anyway.**
+**With a balanced past, KG every other month is a tie with greedy. With a hidden channel, it
+misses about half as much profit. Real teams don't know which situation they are in, which is
+the best argument for exploring a little anyway.**
 
-![Missed profit over the year](notebooks/missed_profit.png)
+![Regret against uncertainty left](notebooks/regret_vs_learning.png)
 
-Means over 12 markets after 52 weekly decisions. Profit is in thousands, with 90% intervals
-against `greedy`. "Unsure" is the uncertainty left about the best total budget.
+Profit over `greedy`, in thousands: means over 12 markets after 52 weekly decisions, with 90%
+intervals. `greedy` earned 6,847 and 9,814. "Learned" is the uncertainty about the best total
+budget that is gone after the year.
 
-| Policy | Balanced past | Unsure | Hidden channel | Unsure |
+| Policy | Balanced past | Learned | Hidden channel | Learned |
 |---|---|---|---|---|
-| `greedy`: always the best guess | 6,847 | 71% | 9,814 | 78% |
-| `kg-monthly`: test a month, use a month | -12 (-65 to +41) | 53% | **+302** (+69 to +629) | 43% |
-| `kg-0.25`: test gently all year | -57 (-89 to -21) | 66% | **+300** (+69 to +613) | 61% |
-| `kg-1`: test hard all year | -35 (-87 to +20) | 50% | **+344** (+52 to +781) | 39% |
+| `greedy`: always the best guess | – | 29% | – | 22% |
+| `ts`: Thompson sampling | -75 (-114 to -34) | 62% | +133 (-108 to +476) | 66% |
+| `kg-0.25`: gentle KG | -57 (-89 to -21) | 34% | **+300** (+69 to +613) | 39% |
+| `kg-1`: full KG | -35 (-87 to +20) | 50% | **+344** (+52 to +781) | 61% |
+| `kg-monthly`: KG every other month | -12 (-65 to +41) | 47% | **+302** (+69 to +629) | 57% |
 
-The full story is in `notebooks/test_a_little.html`. Download it and open it in a browser (it
-loads fonts and scripts from the internet, but needs no Python).
-
-## How testing decides
+## How KG decides
 
 In a test week, `kg` (knowledge gradient) scores every plan it considers and takes the best:
 
@@ -57,7 +63,7 @@ is `greedy` for four weeks, and so on.
   average.
 - **Profit:** sales minus ad spend, without the noise. One unit of sales counts as one unit
   of revenue. Policies compare plans by the weekly profit if the plan keeps running.
-- **Missed profit:** the gap to someone who knows the truth and has the same limits.
+- **Regret:** the profit gap to someone who knows the truth and has the same limits.
 - All policies face the same markets, history and noise.
 
 ## The code
@@ -67,7 +73,7 @@ is `greedy` for four weeks, and so on.
 | `simulator.py` | the markets, and the two situations |
 | `model.py` | the [pymc-marketing](https://www.pymc-marketing.io/) MMM, and profit per posterior draw |
 | `kg.py` | the value of learning |
-| `policies.py` | `greedy` (optimised with [BoTorch](https://botorch.org/)), `kg` and the monthly switch |
+| `policies.py` | `greedy` (optimised with [BoTorch](https://botorch.org/)), Thompson sampling, `kg` and the monthly switch |
 | `metrics.py` | the best plan, and what a fit believes next to the truth |
 | `experiment.py` | the weekly loop, and the command to run everything |
 
@@ -77,22 +83,24 @@ Needs [uv](https://docs.astral.sh/uv/).
 
 ```
 uv sync
-uv run pytest                                   # about three minutes
-uv run marimo edit notebooks/test_a_little.py   # uses the saved results
-uv run python -m mmm_botorch.experiment --out results/rerun   # all 96 runs again, a few hours
+uv run pytest                                        # about four minutes
+uv run marimo edit notebooks/explore_or_exploit.py   # uses the saved results
+uv run python -m mmm_botorch.experiment --out results/rerun   # all 120 runs again, a few hours
 ```
 
-The saved results are in `notebooks/data/`, one folder per situation: a CSV per market and
-policy, and the fitted saturation curves in `curves.csv`.
+The saved results are in `notebooks/data/`, one folder per situation, with a CSV per market and
+policy.
 
 ## Limitations
 
 - Twelve markets per situation, all variations on one base market. With a hidden channel, one
   market (1) makes up more than half of the gain. Without it, `kg-monthly` still gains 131
   (+40 to +238).
-- The three ways of testing are too close to call one better.
+- The three versions of KG are too close to call one better.
+- The gain of `ts` with a hidden channel comes from that same market. Without it, `ts` is 47
+  behind `greedy` (-143 to +50).
 - The neglected channel is always a strong one. Testing a weak one would only cost money.
 - The MMM has the same form as the markets. Real data will not fit this well.
 - Nothing changes over time: no trend, seasonality or drifting media effects.
 - Past budgets were too low in total, at about 60% of the best.
-- 13 of the 5,088 fits were flagged for poor convergence. They were kept.
+- 14 of the 6,360 fits were flagged for poor convergence. They were kept.
