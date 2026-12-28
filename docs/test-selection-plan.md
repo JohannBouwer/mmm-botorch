@@ -565,6 +565,7 @@ Built on the `test-selection` branch. Expected values are from the tables above.
 - **Unreliable weights:** about 4% to 9% of simulated results for full pauses have k-hat above 0.7. Two of them were checked with a real refit. The lift was right both times, but in one the gain was 12.2k by reweighting and 4.7k after the refit. EVOI for full pauses is probably a little high.
 - **Phase 5:** passes, and so does the random forest check.
 - **Phase 6:** the true model reaches 0.9 as often as expected, within three points.
+- **Phase 7:** keep EVOI. The simple rule captured 44% (pausing the channel) or 29% (doubling it) of EVOI’s gain, against the 95% needed to prefer it.
 
 With the ramp-up included, the same market ranks the tests differently (k):
 
@@ -577,6 +578,20 @@ With the ramp-up included, the same market ranks the tests differently (k):
 | Pause B | 3.5 | 8.8 | −5.4 | −9.6 |
 | Double B | 9.6 | 19.9 | −10.3 | −14.5 |
 | Double C | 4.2 | 33.3 | −29.2 | −33.4 |
+
+The benchmark, over 200 markets. Gains are true yearly profit over running no test, after test costs, in weeks of total ad spend, with one standard error:
+
+| Rule | All markets | MMM right (100) | Wrong curve (50) | Hidden driver (50) | Worse than no test |
+| --- | --- | --- | --- | --- | --- |
+| EVOI minus cost | 0.48 ± 0.10 | 0.40 ± 0.11 | 0.61 ± 0.19 | 0.51 ± 0.25 | 29% |
+| Simple rule, pause | 0.21 ± 0.14 | 0.10 ± 0.09 | −0.18 ± 0.24 | 0.83 ± 0.44 | 48% |
+| Simple rule, double | 0.14 ± 0.09 | −0.10 ± 0.06 | 0.05 ± 0.13 | 0.70 ± 0.30 | 59% |
+
+- The lead over pausing is 0.27 ± 0.14, with a 90% interval for the simple rule’s share of −1% to 91%. About half of that lead comes from cheaper tests, not better information. The lead over doubling is 0.34 ± 0.11.
+- With a hidden driver of spend and sales, EVOI has no clear edge.
+- EVOI recommended a test in every market, and its predicted net value did not tell good markets from bad ones (correlation −0.07 with the true gain). Use it to choose between tests, not as a forecast of profit.
+- Two markets had more than 1% divergences. Without them the result is the same.
+- Every test ran 4 weeks in 30% of the market. Weights were not smoothed, and each updated model was a real refit with the test in the likelihood.
 
 Not built:
 
