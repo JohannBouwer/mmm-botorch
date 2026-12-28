@@ -77,6 +77,12 @@ is `greedy` for four weeks, and so on.
 | `metrics.py` | the best plan, and what a fit believes next to the truth |
 | `experiment.py` | the weekly loop, and the command to run everything |
 
+## Choosing a test
+
+`src/mmm_botorch/test_selection/` ranks marketing tests before anyone runs them: which
+channel to test, how much to change spend, and which test best tells candidate models
+apart. The [plan](docs/test-selection-plan.md) has the method and the results.
+
 ## Run it
 
 Needs [uv](https://docs.astral.sh/uv/).

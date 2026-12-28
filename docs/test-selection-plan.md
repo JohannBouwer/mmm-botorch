@@ -227,7 +227,7 @@ Expected information gain, reported next to net value but not used to rank. Here
    L_{it} = f_c\big(x_c + R_{it}(x'-x_c);\theta_i\big) - f_c(x_c;\theta_i),\qquad R_{it}=\sum_{l=0}^{t-1} a_{il}
    ```
 
-   This is for a constant spend level during the test. At a carryover of 0.5, only about 64% of the settled change in effective spend shows up on average over 2 weeks, and 78% over 4. Without this, short tests look too good. Keep a switch for the settled lift, because the phase 4 table was made with it.
+   This is for a constant spend level during the test. At a carryover of 0.5, only about 64% of the settled change in effective spend shows up on average over 2 weeks, and 78% over 4. Without this, short tests look too good. The cost must then also count the sales that change after the test ends, or cuts look too cheap: they save money at once but lose sales later. Keep a switch for the settled lift, because the phase 4 table was made with it.
 4. **Simulate results,** using the same draws and noise for every design so close rankings don’t flip by chance.
 5. **Reweight** the draws. Use Pareto-smoothed weights and record k-hat.
 6. **Re-optimise** the budget for each result over a fixed list of feasible budgets.
@@ -240,7 +240,7 @@ Expected information gain, reported next to net value but not used to rank. Here
 - **Never test for a “significant” budget change.** Average the profit gain.
 - **Use at least 2,000 draws.** In our checks, 200 draws overstated one test’s EVOI by almost half (14.8 against 10.0).
 - **Compute s from the lift, not from ROI.** With ROI, a pause and a doubling look identical at equal noise.
-- **Budget list:** combine 500 random feasible budgets, today’s best budget and 120 optimised ones. For each optimised one, pick a random design, simulate one result, reweight the draws and call best\_budget. Build the list once per market and reuse it for every design. Random budgets alone are not enough: 2,000 of them gave an EVOI of 23.6 for doubling A, against 24.3 from a full grid. With more than three channels, double the optimised budgets and check that EVOI moves by less than 5%.
+- **Budget list:** combine 500 random feasible budgets, today’s best budget and 240 optimised ones. (With 120, one ramp-up test was 3.6% off a full grid.) For each optimised one, pick a random design, simulate one result, reweight the draws and call best\_budget. Build the list once per market and reuse it for every design. Random budgets alone are not enough: 2,000 of them gave an EVOI of 23.6 for doubling A, against 24.3 from a full grid. With more than three channels, double the optimised budgets and check that EVOI moves by less than 5%.
 - **Fading evidence:** offer an optional half-life τ in weeks, the time for a result to lose half its value. It multiplies the yearly gain by (1 − 2^(−52/τ)) / (ln 2 × 52/τ). Always show net value with τ = 52 next to the default. That factor is 0.72.
 
 ## Part B: which model form
@@ -347,7 +347,7 @@ Build the engine first and prove it on cases with exact answers, before any MMM 
 | 1. Engine | `engine.py`, from the reference code below | Every exact check passes. **Stop for review** |
 | 2. Inputs | `designs.py`, `budgets.py`, `noise.py` | Every budget, random or optimised, keeps the total and the limits. σ falls as tests get longer or wider |
 | 3. Models | `PymcMarketingModel`, `MediatorModel` | Signs are right, and predictions match the fitted saturation curve at average spend within 2%. The torch and NumPy profits agree to six significant figures. The lift of a longer test approaches the settled lift |
-| 4. Part A | `select.py`, `report.py` | The simulated market reproduces the expected ranking, and the BoTorch budget list gives an EVOI within 3% of a full grid for every test. **Stop for review** |
+| 4. Part A | `select.py`, `report.py` | The simulated market reproduces the expected ranking, and the BoTorch budget list gives an EVOI within 3% of a full grid plus today’s best budget, for every test. **Stop for review** |
 | 5. Part B | Model comparison, confusion table, classifier check | The link test matches the expected values. **Stop for review** |
 | 6. After a test | Update probabilities, “no model fits” check, refit | Pausing A and measuring both outcomes puts the true model at 0.9 or higher in about 65% of runs after one test, and 86% after three |
 | 7. Benchmark | `scripts/benchmark_test_selection.py` | The go or no-go question below is answered |
@@ -539,7 +539,7 @@ Related work to track: an open [pymc-marketing pull request](https://github.com/
 
 - **A wrong MMM gives wrong scores.** Part B helps only if a better model is on the list.
 - **Each test is scored alone.** Two tests that pay off only together will look too weak.
-- **Carryover is only partly covered.** The ramp-up during a test is included, but not the effect that lingers after it ends. The two weekly spend patterns in Part B need the full week-by-week carryover first.
+- **Carryover is only partly covered.** The ramp-up is in the predictions, and the sales that change after the test are in the cost. A real test’s analysis would have to measure the test weeks only.
 - **The total budget is fixed.** The scores don’t say whether to spend more overall.
 
 ## Open decisions
@@ -553,3 +553,33 @@ Each has a default, so work can start before they are settled.
 - [ ] **Ranking rule.** Default: net value. Alternative: the weighted score from the mmm-framework docs, which blends EIG and EVOI but gives no recommended weights.
 - [ ] **Fading evidence.** Default: off, with net value at a 52-week half-life shown next to it. mmm-framework assumes a half-life of 26 to 52 weeks, which would cut EVOI by roughly 30% to 45%.
 - [ ] **Mediator budget.** Is the mediator’s spend a choice, or does it follow demand? Default: treat it as a capped budget the optimiser can move.
+
+## Results so far
+
+Built on the `test-selection` branch. Expected values are from the tables above.
+
+- **Phase 1:** every exact check passes, with plain and with smoothed weights. EVOI is 3.60 (expected 3.568) and 1.35 (1.342), and EIG is 0.806 (0.805).
+- **Phase 2:** passes.
+- **Phase 3:** passes. Lifts match pymc-marketing within 1.3%. There is one profit function, in torch, so there is no NumPy version to compare it with.
+- **Phase 4:** mostly reproduced. The top two tests, the only two worth running and the last one are as expected. “Pause B” and “Double B” swap places. They are near-ties: 0.2k and 1.0k apart with two fit seeds, against 1.2k expected. EVOI is within 2k for every test with one seed. With the other, “Pause A” is 2.5k off (15.9 against 13.4).
+- **Unreliable weights:** about 4% to 9% of simulated results for full pauses have k-hat above 0.7. Two of them were checked with a real refit. The lift was right both times, but in one the gain was 12.2k by reweighting and 4.7k after the refit. EVOI for full pauses is probably a little high.
+- **Phase 5:** passes, and so does the random forest check.
+- **Phase 6:** the true model reaches 0.9 as often as expected, within three points.
+
+With the ramp-up included, the same market ranks the tests differently (k):
+
+| Test | EVOI | Cost | Net | Net against moving now |
+| --- | --- | --- | --- | --- |
+| Double A | 24.7 | −3.0 | 27.7 | 23.5 |
+| Cut C by 40% | 9.5 | −5.4 | 14.9 | 10.7 |
+| Pause C | 7.1 | 3.1 | 4.0 | −0.2 |
+| Pause A | 15.3 | 19.6 | −4.3 | −8.5 |
+| Pause B | 3.5 | 8.8 | −5.4 | −9.6 |
+| Double B | 9.6 | 19.9 | −10.3 | −14.5 |
+| Double C | 4.2 | 33.3 | −29.2 | −33.4 |
+
+Not built:
+
+- The link strength in `MediatorModel` is an input. Nothing estimates it from data yet.
+- The maximal separation and seesaw patterns can be scored with `Cell`, but nothing generates them, and there is no model of drifting effectiveness.
+- The refit through `add_lift_test_measurements` compares a result with the settled lift, so it suits long tests.
