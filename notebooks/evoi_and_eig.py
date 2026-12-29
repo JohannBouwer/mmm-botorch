@@ -24,12 +24,12 @@ def _():
         "eig": ("EIG", "#1F5A73"),
         "simple": ("Uncertainty × budget", "#B07A1E"),
     }
-    return BUDGET, DATA, INK, STONE, STYLE, json, mo, np, pd, plt
+    return BUDGET, DATA, HERE, INK, STONE, STYLE, json, mo, np, pd, plt
 
 
 @app.cell(hide_code=True)
 def _(BUDGET, DATA, STYLE, json, np, pd):
-    # Only reads saved results. To make them: scripts/showcase_test_selection.py
+    # Only reads saved results. To make them: python -m mmm_botorch.test_selection.experiment
     config = json.loads((DATA / "config.json").read_text())
     arms = pd.read_csv(DATA / "arms.csv")
     scores = pd.read_csv(DATA / "scores.csv")
@@ -233,7 +233,7 @@ def _(arms, config, mo):
 
 
 @app.cell(hide_code=True)
-def _(INK, STONE, STYLE, after_cost, before_cost, interval, np, picks, plt, profit):
+def _(HERE, INK, STONE, STYLE, after_cost, before_cost, interval, np, picks, plt):
     def _gains():
         fig, axes = plt.subplots(1, 2, figsize=(10, 2.7), sharex=True, sharey=True)
         for ax, gains, title in (
@@ -264,63 +264,14 @@ def _(INK, STONE, STYLE, after_cost, before_cost, interval, np, picks, plt, prof
         fig.tight_layout()
         return fig
 
-    def _missed():
-        """Profit still missed against the best budget."""
-        bars = {
-            "One year of data": ("one year", STONE),
-            "+ 4 weeks, no test": ("no test", STONE),
-        } | {f"+ {name} test": (rule, color) for rule, (name, color) in STYLE.items()}
-        fig, ax = plt.subplots(figsize=(10, 2.7))
-        for name, (arm, color) in bars.items():
-            value = (profit["best"] - profit[arm]).mean()
-            ax.barh(name, value, color=color, height=0.62)
-            ax.annotate(
-                f"{value:.0f}k",
-                (value, name),
-                xytext=(5, 0),
-                textcoords="offset points",
-                va="center",
-                fontsize=9,
-                color=INK,
-            )
-        ax.invert_yaxis()
-        ax.set_xticks([])
-        ax.grid(False)
-        ax.set_xlabel("Yearly profit missed, before test cost (lower is better)")
-        fig.tight_layout()
-        return fig
+    fig_gains = _gains()
+    fig_gains.savefig(HERE / "evoi_result.png", dpi=150)  # for the README
 
-    def _forecast():
-        """Predicted EVOI against the actual gain, in five groups of equal size."""
-        gain = before_cost.stack().rename("gain").rename_axis(["seed", "arm"])
-        table = picks.merge(gain.reset_index(), on=["seed", "arm"])
-        group = table["evoi"].rank(method="first") * 5 // (len(table) + 1)
-        fig, ax = plt.subplots(figsize=(6, 4.2))
-        top = 0
-        for _, part in table.groupby(group):
-            low, high = interval(part["gain"])
-            x, y = part["evoi"].mean(), part["gain"].mean()
-            ax.plot([x, x], [low, high], color=STYLE["evoi"][1], lw=2)
-            ax.scatter(x, y, s=70, color=STYLE["evoi"][1], zorder=3)
-            top = max(top, x, high)
-        ax.plot([0, top], [0, top], color=STONE, lw=1, ls="--")
-        ax.annotate(
-            "forecast = actual",
-            (0.52 * top, 0.52 * top),
-            xytext=(8, -8),
-            textcoords="offset points",
-            ha="left",
-            fontsize=9,
-            color=STONE,
-        )
-        ax.set_xlabel("Predicted EVOI, thousand a year")
-        ax.set_ylabel("Actual gain, thousand a year")
-        fig.tight_layout()
-        return fig, np.corrcoef(table["evoi"], table["gain"])[0, 1], table
-
-    fig_gains, fig_missed = _gains(), _missed()
-    fig_forecast, correlation, forecast = _forecast()
-    return correlation, fig_forecast, fig_gains, fig_missed, forecast
+    # Predicted EVOI against the actual gain, over all tests that were run.
+    _gain = before_cost.stack().rename("gain").rename_axis(["seed", "arm"])
+    _table = picks.merge(_gain.reset_index(), on=["seed", "arm"])
+    correlation = np.corrcoef(_table["evoi"], _table["gain"])[0, 1]
+    return correlation, fig_gains
 
 
 @app.cell(hide_code=True)
@@ -365,21 +316,6 @@ def _(STYLE, after_cost, before_cost, config, cost, fig_gains, mo, show):
 
 
 @app.cell(hide_code=True)
-def _(fig_missed, mo):
-    mo.vstack(
-        [
-            mo.md("""
-    ### How close does each budget get to the best one?
-
-    The best budget is what you would choose if you knew the truth.
-    """),
-            fig_missed,
-        ]
-    )
-    return
-
-
-@app.cell(hide_code=True)
 def _(STYLE, mo, picks, scores):
     # 1 is the channel with the largest sales effect in the MMM.
     _size = scores.query("level == 0").assign(
@@ -410,28 +346,7 @@ def _(STYLE, mo, picks, scores):
 
 
 @app.cell(hide_code=True)
-def _(correlation, fig_forecast, forecast, mo):
-    mo.vstack(
-        [
-            mo.md("""
-    ### Can you trust the EVOI forecast?
-
-    Each dot is a fifth of all tests that were run, by any rule, sorted by predicted EVOI. The
-    bars are 90% intervals.
-    """),
-            fig_forecast,
-            mo.md(f"""
-    On average EVOI predicted {forecast["evoi"].mean():.0f}k and the tests delivered
-    {forecast["gain"].mean():.0f}k. For a single market the forecast is rough (correlation
-    {correlation:.2f}), because one result can be lucky or unlucky.
-    """),
-        ]
-    )
-    return
-
-
-@app.cell(hide_code=True)
-def _(config, mo):
+def _(config, correlation, mo):
     mo.md(f"""
     ### What to take from this
 
@@ -439,12 +354,15 @@ def _(config, mo):
       the budget. But a badly chosen test costs as much as it brings in.
     - **The most uncertain channel is often the wrong one to test.** EIG and the rule of thumb
       mostly pause big channels. That is expensive, and often doesn't change the budget.
-    - **EVOI is still a bet.** It pays off on average, not every time.
+    - **EVOI is still a bet.** It pays off on average, not every time. Use it to choose between
+      tests, not to forecast the profit of one (correlation with the actual gain:
+      {correlation:.2f}).
 
     **Keep in mind**
 
-    - The MMM is right here by design, which helps EVOI. With real data the MMM is always a
-      bit wrong, so expect less.
+    - The MMM is right here by design, which helps EVOI. In an earlier benchmark with more
+      precise tests, where the MMM was wrong in half of the markets, EVOI still had the highest
+      average gain. But when a hidden factor drove both spend and sales, it had no clear edge.
     - EVOI takes the test cost into account and the other two don't. The gains before cost
       are the fairer comparison of what each test teaches.
     - Every test had the same length, size and MDE ({config["mde"]:.0%}). A more precise test

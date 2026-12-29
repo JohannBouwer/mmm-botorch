@@ -1,0 +1,23 @@
+{
+  "history_weeks": 52,
+  "rounds": 52,
+  "max_move": 0.15,
+  "total_range": [
+    0.5,
+    2.5
+  ],
+  "fit": {
+    "draws": 500,
+    "tune": 500,
+    "chains": 4,
+    "target_accept": 0.95,
+    "max_divergence_rate": 0.01,
+    "max_rhat": 1.05
+  },
+  "policies": [
+    "greedy",
+    "ts",
+    "kg"
+  ],
+  "seeds": 12
+}

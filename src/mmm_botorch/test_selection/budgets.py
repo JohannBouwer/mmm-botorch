@@ -13,7 +13,7 @@ from mmm_botorch.test_selection.engine import simulate_results, update_weights
 class ProfitEnsemble(EnsembleModel):
     _num_outputs = 1
 
-    def __init__(self, profit_fn, weights=None):
+    def __init__(self, profit_fn, weights):
         super().__init__(weights=weights)
         self.profit_fn = profit_fn
 
@@ -49,38 +49,21 @@ def best_budget(profit_fn, weights, bounds, total, starts):
     return budget.squeeze(0)
 
 
-def budget_list(
-    models,
-    tests,
-    q,
-    current,
-    max_change=0.6,
-    n_random=500,
-    n_optimised=240,
-    seed=0,
-) -> np.ndarray:
-    """Random budgets, today's best, and the best after simulated test results.
+def budget_list(model, lifts, noise, bounds, n_random=500, n_optimised=160, seed=0):
+    """Random budgets, today's best, and the best after imagined test results.
 
-    `tests` are (predictions, standard errors) pairs, with the draws of all models
-    stacked. Every budget keeps today's total.
+    `lifts` has one array per test: the lift each draw predicts.
     """
-    current = np.asarray(current, float)
-    total = float(current.sum())
-    limits = np.stack([(1 - max_change) * current, (1 + max_change) * current])
-    bounds = torch.from_numpy(limits)
+    total = float(model.current.sum())
     random = random_budgets(bounds, total, n_random, seed)
-
-    def profit_fn(X):
-        return torch.cat([model.profit_torch(X) for model in models], 1)
-
-    rng = np.random.default_rng(seed)
-    weights = [q]
+    rng, draws = np.random.default_rng(seed), len(model.lam)
+    weights = [np.full(draws, 1 / draws)]
     for _ in range(n_optimised):
-        X, noise = tests[rng.integers(len(tests))]
-        _, Y = simulate_results(X, noise, q, 1, rng)
-        weights.append(update_weights(Y, X, noise, q)[0][0])
+        X = lifts[rng.integers(len(lifts))]
+        _, Y = simulate_results(X, noise, 1, rng)
+        weights.append(update_weights(Y, X, noise)[0][0])
     best = [
-        best_budget(profit_fn, torch.from_numpy(w), bounds, total, random)
+        best_budget(model.profit_torch, torch.from_numpy(w), bounds, total, random)
         for w in weights
     ]
     return torch.cat([random, torch.stack(best)]).numpy()

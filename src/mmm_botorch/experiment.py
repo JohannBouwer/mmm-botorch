@@ -125,7 +125,7 @@ def run(out: Path, seeds: int, jobs: int) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, default=Path("notebooks/data"))
+    parser.add_argument("--out", type=Path, default=Path("notebooks/data/budgets"))
     parser.add_argument("--seeds", type=int, default=12, help="number of markets")
     parser.add_argument("--jobs", type=int, default=8)
     args = parser.parse_args()

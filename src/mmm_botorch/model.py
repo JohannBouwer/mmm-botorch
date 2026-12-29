@@ -42,7 +42,11 @@ class FitSettings:
 
 
 def build_mmm(
-    data: pd.DataFrame, channels: list[str], spend_scale: float, sales_scale: float
+    data: pd.DataFrame,
+    channels: list[str],
+    spend_scale: float,
+    sales_scale: float,
+    priors: dict = PRIORS,
 ) -> MMM:
     """The scales are fixed, so priors mean the same thing at every refit."""
     mmm = MMM(
@@ -55,7 +59,7 @@ def build_mmm(
             target=FixedScaling(dims=(), value=sales_scale),
             channel=FixedScaling(dims=(), value=spend_scale),
         ),
-        model_config=PRIORS,
+        model_config=priors,
     )
     mmm.build_model(data[["date", *channels]], data["sales"])
     return mmm

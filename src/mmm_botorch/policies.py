@@ -1,7 +1,6 @@
 """The policies: `(model, constraints, rng) -> next week's spend per channel`."""
 
 from dataclasses import dataclass
-from functools import partial
 from itertools import product
 
 import numpy as np
@@ -112,21 +111,20 @@ def knowledge_gradient(
     model,
     constraints,
     rng,
-    weight: float = 1.0,
     sizes: tuple[float, ...] = (1 / 3, 1.0),
     num_decisions: int = 1200,
 ):
     """Picks the plan with the highest
 
-        expected profit now + weight * rounds left * what this week would teach
+        expected profit now + rounds left * what this week would teach
 
-    `weight` scales the value of learning: 0 is `greedy`, 1 is plain KG. The plans it
-    considers are the greedy one and all small and large moves: every channel goes down,
-    stays or goes up by one of `sizes`, as shares of the largest move. The next decision
-    is picked from random plans that can still be reached in the rounds left.
+    The plans it considers are the greedy one and all small and large moves: every
+    channel goes down, stays or goes up by one of `sizes`, as shares of the largest
+    move. The next decision is picked from random plans that can still be reached in the
+    rounds left.
     """
     best_now = greedy(model, constraints, rng) / constraints.unit
-    if model.rounds_left == 0 or weight == 0:
+    if model.rounds_left == 0:
         return best_now * constraints.unit
     current, move = constraints.current / constraints.unit, constraints.max_move
     total, d = constraints.total_range, len(current)
@@ -145,12 +143,12 @@ def knowledge_gradient(
     plans = torch.from_numpy(tests)
     now = model.draws.profit(plans).mean(-1)
     gain = learning_value(model.draws, plans, torch.from_numpy(decisions))
-    shares = tests[int((now + weight * model.rounds_left * gain).argmax())]
+    shares = tests[int((now + model.rounds_left * gain).argmax())]
     return project(shares, *constraints.bounds, total) * constraints.unit
 
 
-def monthly_switch(model, constraints, rng):
-    """Four weeks of full KG to learn, four weeks of `greedy` to use it, and so on."""
+def kg_every_other_month(model, constraints, rng):
+    """Four weeks of KG to learn, four weeks of `greedy` to use it, and so on."""
     exploring = (model.week // 4) % 2 == 0
     return (knowledge_gradient if exploring else greedy)(model, constraints, rng)
 
@@ -158,7 +156,5 @@ def monthly_switch(model, constraints, rng):
 POLICIES = {
     "greedy": greedy,
     "ts": thompson,
-    "kg-monthly": monthly_switch,
-    "kg-0.25": partial(knowledge_gradient, weight=0.25),
-    "kg-1": knowledge_gradient,
+    "kg": kg_every_other_month,
 }

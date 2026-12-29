@@ -9,7 +9,7 @@ from mmm_botorch.simulator import make_market
 @pytest.mark.parametrize("situation", ["balanced", "hidden"])
 def test_short_run_adds_up(situation):
     fit = FitSettings(draws=25, tune=50, chains=2, target_accept=0.8)
-    frame = run_policy(Experiment(rounds=3, fit=fit), situation, "kg-0.25", 0)
+    frame = run_policy(Experiment(rounds=3, fit=fit), situation, "kg", 0)
     channels = ["x1", "x2", "x3", "x4"]
     market = make_market(0, situation)
     average = market.history[channels].sum(axis=1).mean()

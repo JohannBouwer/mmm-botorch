@@ -22,12 +22,12 @@ def pick(policy, model, constraints, **settings):
     return policy(model, constraints, np.random.default_rng(0), **settings)
 
 
-@pytest.mark.parametrize("name", ["greedy", "ts", "kg-0.25", "kg-1"])
-def test_finds_the_best_plan_when_the_model_is_right(certain, market, name):
+@pytest.mark.parametrize("policy", [greedy, thompson, knowledge_gradient])
+def test_finds_the_best_plan_when_the_model_is_right(certain, market, policy):
     model, spend = ProfitModel(certain, rounds_left=10), START
     for _ in range(12):
         before = spend
-        spend = pick(POLICIES[name], model, Constraints(before, UNIT, 0.05, FREE))
+        spend = pick(policy, model, Constraints(before, UNIT, 0.05, FREE))
         assert np.abs(spend - before).max() <= 0.05 * UNIT + 1e-6
     best = best_spend(market.truth.lam, market.truth.beta)
     np.testing.assert_allclose(spend, best, atol=0.03 * UNIT)
@@ -60,41 +60,31 @@ def test_thompson_takes_the_best_plan_of_one_draw(uncertain):
     assert uncertain.n_draws == len(uncertain.lam) > 1  # the original is untouched
 
 
-def test_monthly_switch_explores_in_every_other_month(uncertain):
+def test_kg_explores_in_every_other_month(uncertain):
     limits = Constraints(START, UNIT, 0.15, FREE)
-    plans = {name: [] for name in ("greedy", "kg-1", "kg-monthly")}
-    for name, found in plans.items():
+    plans = {greedy: [], knowledge_gradient: [], POLICIES["kg"]: []}
+    for policy, found in plans.items():
         for week in (0, 3, 4, 7, 8):
             model = ProfitModel(uncertain, rounds_left=40, week=week)
-            found.append(pick(POLICIES[name], model, limits))
+            found.append(pick(policy, model, limits))
     greedy_, kg, switch = plans.values()
     assert not np.allclose(greedy_[0], kg[0])
     np.testing.assert_array_equal(switch, [kg[0], kg[1], *greedy_[2:4], kg[4]])
 
 
-def test_weight_moves_kg_from_greedy_to_exploring(uncertain):
+def test_kg_gives_up_profit_now_to_learn(uncertain):
     model, limits = ProfitModel(uncertain, 50), Constraints(START, UNIT, 0.15, FREE)
-    best = pick(greedy, model, limits)
-    zero = pick(knowledge_gradient, model, limits, weight=0)
-    np.testing.assert_array_equal(zero, best)
-    # A tiny weight still picks the greedy plan, but through the full calculation.
-    tiny = pick(knowledge_gradient, model, limits, weight=1e-9)
-    np.testing.assert_allclose(tiny, best, atol=1)
-
-    def profit_now(name):
-        spend = pick(POLICIES[name], model, limits)
-        return uncertain.profit(torch.from_numpy(spend / UNIT)).mean()
-
-    # More weight on learning never means more expected profit this week.
-    earned = [profit_now(name) for name in ("greedy", "kg-0.25", "kg-1")]
-    assert earned[0] >= earned[1] - 1e-9 >= earned[2] - 2e-9
-    assert earned[2] < earned[0]
+    earned = [
+        uncertain.profit(torch.from_numpy(pick(policy, model, limits) / UNIT)).mean()
+        for policy in (greedy, knowledge_gradient)
+    ]
+    assert earned[1] < earned[0]
 
 
 def test_kg_is_greedy_when_nothing_can_be_learned_in_time(uncertain):
     model, limits = ProfitModel(uncertain, 0), Constraints(START, UNIT, 0.15, FREE)
     expected = pick(greedy, model, limits)
-    np.testing.assert_array_equal(pick(POLICIES["kg-1"], model, limits), expected)
+    np.testing.assert_array_equal(pick(knowledge_gradient, model, limits), expected)
 
 
 def test_learning_value_agrees_with_plain_simulation(uncertain):
