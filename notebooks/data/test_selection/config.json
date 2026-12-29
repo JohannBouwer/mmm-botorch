@@ -1,0 +1,17 @@
+{
+  "channels": 4,
+  "history_weeks": 52,
+  "test_weeks": 4,
+  "region_share": 0.2,
+  "mde": 0.1,
+  "se_per_mde": 0.35714285714285715,
+  "levels": [
+    0.0,
+    0.5,
+    1.5,
+    2.0
+  ],
+  "max_change": 0.6,
+  "margin": 2.0,
+  "markets": 200
+}

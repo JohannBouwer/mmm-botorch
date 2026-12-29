@@ -83,6 +83,9 @@ is `greedy` for four weeks, and so on.
 channel to test, how much to change spend, and which test best tells candidate models
 apart. The [plan](docs/test-selection-plan.md) has the method and the results.
 
+`notebooks/evoi_and_eig.py` compares EVOI, EIG and a rule of thumb when the MMM is right. It
+reads the results that `scripts/showcase_test_selection.py` saved.
+
 ## Run it
 
 Needs [uv](https://docs.astral.sh/uv/).
