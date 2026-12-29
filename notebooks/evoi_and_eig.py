@@ -91,6 +91,12 @@ def _(mo):
     \mathrm{EIG}(d) = \mathbb{E}_{\theta,\,y}\left[\log \frac{p(y \mid \theta, d)}{p(y \mid d)}\right]
     $$
 
+    In plain words:
+
+    $$
+    \text{EIG} = \text{uncertainty before the test} - \text{average uncertainty after it}
+    $$
+
     It is high when the plausible answers disagree about the result by more than the noise of
     the test. It counts all learning the same, whether or not it changes the budget.
 
@@ -99,6 +105,13 @@ def _(mo):
     $$
     \mathrm{EVOI}(d) = \mathbb{E}_{y}\left[\max_b \, \mathbb{E}\big[\mathrm{profit}(b) \mid y, d\big]\right] -
     \max_b \, \mathbb{E}\big[\mathrm{profit}(b)\big]
+    $$
+
+    In plain words:
+
+    $$
+    \text{EVOI} = \text{average profit if you test, then set the budget} -
+    \text{profit if you set the budget now}
     $$
 
     Here $b$ is a budget. The first term is the profit if you pick the best budget *after* seeing
